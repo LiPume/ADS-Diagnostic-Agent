@@ -39,6 +39,30 @@ def prepare(upstream: Path, output: Path) -> None:
     insert(output / "src/App.tsx", 'useState<ViewTransitionPhase>("site")', f"useState<ViewTransitionPhase>({direct})")
     insert(output / "src/App.tsx", "handleSceneSelection(nextScene.id, nextScene);",
            'const requested = manifest.scenes.find(s => s.id === new URLSearchParams(window.location.search).get("scene")) ?? nextScene; handleSceneSelection(requested.id, requested);')
+    app = output / "src/App.tsx"
+    insert(app, "const [, setConnectionStatus]", "const [connectionStatus, setConnectionStatus]")
+    insert(app, "if (socketRef.current?.readyState === WebSocket.OPEN)",
+           "if (socketRef.current && socketRef.current.readyState <= WebSocket.OPEN)")
+    # The first StrictMode cleanup can run before the handshake. Schedule setup so that
+    # a discarded mount never opens a socket or leaves a reconnect callback behind.
+    insert(app, "    connectSocket();\n    return () => {",
+           "    const initialConnect = window.setTimeout(connectSocket, 0);\n"
+           "    return () => {\n      window.clearTimeout(initialConnect);")
+    insert(app, 'setDiagnosing(true);', 'setDiagnosis(null);\n    setDiagnosing(true);')
+    insert(app, '  const [error, setError] = useState<string | null>(null);',
+           '  const [error, setError] = useState<string | null>(null);\n'
+           '  const [sceneError, setSceneError] = useState<string | null>(null);')
+    insert(app, '    setSceneLoading(true);\n    setDiagnosis(null);\n    setError(null);',
+           '    setSceneLoading(true);\n    setDiagnosis(null);\n    setError(null);\n    setSceneError(null);')
+    insert(app, 'setError(`读取场景', 'setSceneError(`读取场景')
+    insert(app, '        errorMessage: error,', '        errorMessage: sceneError ?? error,')
+    insert(app, 'if (event.key === "Escape") handleReturnSite();',
+           'if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) handleReturnSite();')
+    insert(app, '  const historySlot = (\n    <div className="diagnosis-history-panel">',
+           '  const historySlot = (\n    <div className="diagnosis-history-panel">\n'
+           '      <RoadFrameDiagnosis frameTime={currentFrame?.time} connected={connectionStatus === "connected"}\n'
+           '        pending={diagnosing} result={diagnosis} error={error} onRequest={handleDiagnose} />')
+    app.write_text('import { RoadFrameDiagnosis } from "./product/RoadFrameDiagnosis";\n' + app.read_text())
     for location, anchor, link in [
         ("App.tsx", '<div className="hero-actions">', '<a className="product-source-link product-hero-link" href="/?source=apollo">Apollo 故障诊断</a>'),
         ("cockpit/CockpitNav.tsx", '<div className="cockpit-nav__actions">', '<a className="product-source-link" href="/?source=apollo">Apollo 故障诊断</a>'),
@@ -57,7 +81,15 @@ def prepare(upstream: Path, output: Path) -> None:
     insert(experience, "  report,\n  selectedEvidenceTime,", "  report: liveReport,\n  selectedEvidenceTime,")
     insert(experience, "  const rootRef =", "  const archive = useRoadSelection(selectedSceneKey, liveReport);\n  const report = archive.report;\n  const rootRef =")
     insert(experience, "<CockpitNav onReturnSite=", "<CockpitNav archive={<RoadArchive key={selectedSceneKey} sceneId={selectedSceneKey} onSelect={archive.show}/>} onReturnSite=")
-    insert(experience, "    rerunPendingRef.current = true;", "    archive.clear();\n    rerunPendingRef.current = true;")
+    # A report button can receive a click while the previous scroll is still settling.
+    # Request state must commit even when the active screen is already 'diagnosis'.
+    insert(experience, "const rerunPendingRef = useRef(false);",
+           "const [rerunPending, setRerunPending] = useState(false);")
+    insert(experience, "    rerunPendingRef.current = true;", "    archive.clear();\n    setRerunPending(true);")
+    insert(experience, '    if (!rerunPendingRef.current || activeScreen !== "diagnosis") return;\n'
+           '    rerunPendingRef.current = false;', '    if (!rerunPending || activeScreen !== "diagnosis") return;\n'
+           '    setRerunPending(false);')
+    insert(experience, "[activeScreen, onRerunDiagnosis]);", "[rerunPending, activeScreen, onRerunDiagnosis]);")
     insert(output / "index.html", "<title>Autodrive 智驾诊断 Demo</title>", "<title>基于智能体的自动驾驶故障诊断与可视化分析平台 V1.0</title>")
     print(output)
 

@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, FolderOpen, Pause, Play, Upload } from "lucide-react";
-import TerrainBackdrop from "../TerrainBackdrop";
-import GlassSurface from "../GlassSurface";
 import { Bev } from "./Plots";
 import { Meter, ModuleInspector } from "./ModuleInspector";
 import { JobState, ReportPanel } from "./ReportPanel";
 import { fmt, scenePath, useJob, useResource } from "./data";
-import type { Analysis, Event, Frame, N, Scene } from "./data";
+import type { Analysis, Event, Frame, N, Report, Scene } from "./data";
 
 function WindowControls({
   start,
@@ -98,7 +96,8 @@ function CaseDesk({ scene }: { scene: Scene }) {
   const [target, setTarget] = useState<N>(null);
   const [bounds, setBounds] = useState<[number, number]>([0, duration]);
   const [tab, setTab] = useState<"replay" | "diagnosis" | "data">("replay");
-  const [limit, setLimit] = useState(10);
+  const [limit, setLimit] = useState(4);
+  const [report, setReport] = useState<Report>();
   const replayAnchor = useRef<HTMLElement>(null);
   const path = scenePath(scene.id);
   const frame = useResource<Frame>(path + "/frame?t_s=" + t);
@@ -110,7 +109,7 @@ function CaseDesk({ scene }: { scene: Scene }) {
   const analysis = useResource<Analysis>(path + "/analysis?" + params);
   const lastFrame = useRef<Frame | undefined>(undefined);
   if (frame?.value) lastFrame.current = frame.value;
-  const shown = frame?.value ?? (playing ? lastFrame.current : undefined);
+  const shown = frame?.error ? undefined : (frame?.value ?? lastFrame.current);
   useEffect(() => {
     if (!playing || !frame?.value) return;
     if (t >= duration) {
@@ -132,8 +131,14 @@ function CaseDesk({ scene }: { scene: Scene }) {
     setT(Math.max(0, Math.min(duration, n)));
     setTab("replay");
   };
-  const jump = (e: Event) => {
-    if (e.target_id != null) setTarget(e.target_id);
+  const jump = (e: Event, reportWindow?: Report["window"]) => {
+    if (reportWindow) {
+      setBounds([reportWindow.start_s, reportWindow.end_s]);
+      setTarget(e.target_id ?? reportWindow.target_id ?? null);
+      setLimit(4);
+    } else if (e.target_id != null) {
+      setTarget(e.target_id);
+    }
     seek(e.t_s);
     requestAnimationFrame(() =>
       replayAnchor.current?.scrollIntoView({
@@ -142,14 +147,13 @@ function CaseDesk({ scene }: { scene: Scene }) {
       }),
     );
   };
-  const events = analysis?.value?.events ?? scene.events ?? [];
+  const events = analysis?.value?.events ?? [];
   return (
     <>
       <div className="ads-case-heading">
         <div>
-          <span className="ads-eyebrow">Apollo Record</span>
           <h1>{scene.name}</h1>
-          <p>{scene.filename}</p>
+          <p>Apollo Record <span>·</span> {fmt(duration)} s <span>·</span> {scene.targets?.length ?? 0} 个观测目标</p>
         </div>
         <div className="ads-view-tabs">
           {(
@@ -195,7 +199,7 @@ function CaseDesk({ scene }: { scene: Scene }) {
             >
               {playing ? <Pause size={17} /> : <Play size={17} />}
             </button>
-            <strong>{fmt(shown?.t_s ?? t, 2)} s</strong>
+            <strong>{fmt(t, 2)} s</strong>
             <input
               aria-label="Record 回放时间"
               type="range"
@@ -218,37 +222,57 @@ function CaseDesk({ scene }: { scene: Scene }) {
               ))}
             </select>
           </div>
-          {frame?.error && <p role="alert">{frame.error}</p>}
+          {frame?.error && <p className="ads-feedback" role="alert">{frame.error}</p>}
+          <section className="ads-state" aria-label="车辆状态">
+            <div className="ads-section-title">
+              <h3>车辆状态</h3>
+              <span>{shown ? `采样 ${fmt(shown.t_s, 2)} s` : "等待读取回放帧"}</span>
+            </div>
+            <div className="ads-facts">
+              <Meter name="定位速度" value={shown?.ego?.speed_mps} unit="m/s" />
+              <Meter name="纵向加速度" value={shown?.ego?.accel_mps2} unit="m/s²" />
+              <Meter name="底盘油门" value={shown?.chassis?.throttle} unit="%" />
+              <Meter name="底盘制动" value={shown?.chassis?.brake} unit="%" />
+              <Meter name="底盘转向" value={shown?.chassis?.steering} unit="%" />
+            </div>
+          </section>
         </div>
-        <aside className="ads-card ads-state">
+        <aside className="ads-card ads-events">
           <div className="ads-section-title">
-            <h2>车辆状态</h2>
-            <span>Record / {fmt(shown?.t_s ?? t)} s</span>
+            <h2>异常时间线</h2>
+            {analysis?.value && <span className={events.length ? "ads-flag" : ""}>{events.length} 条记录</span>}
           </div>
-          <div className="ads-facts">
-            <Meter name="定位速度" value={shown?.ego?.speed_mps} unit="m/s" />
-            <Meter
-              name="纵向加速度"
-              value={shown?.ego?.accel_mps2}
-              unit="m/s²"
-            />
+          <p className="ads-context">分析窗口 {fmt(bounds[0])} – {fmt(bounds[1])} s</p>
+          <div className="ads-event-list">
+            {events.slice(0, limit).map((e, i) => (
+              <button key={e.source + "-" + i} onClick={() => jump(e)}>
+                <time>{fmt(e.t_s, 3)} s</time>
+                <span><strong>{e.title}</strong><small>{e.module}</small></span>
+              </button>
+            ))}
+            {!events.length && <p className="ads-empty">
+              {analysis?.error ? "所选范围的事件暂不可用。" : analysis?.value ? "所选范围没有记录异常。" : "正在读取事件…"}
+            </p>}
           </div>
-          <div className="ads-facts">
-            <Meter name="底盘油门" value={shown?.chassis?.throttle} unit="%" />
-            <Meter name="底盘制动" value={shown?.chassis?.brake} unit="%" />
-            <Meter name="底盘转向" value={shown?.chassis?.steering} unit="%" />
-          </div>
-          <div className="ads-summary">
-            <h3>日志覆盖</h3>
-            <p>{scene.completeness}</p>
-            <p>
-              {Object.keys(scene.topics ?? {}).length} 个 Topic ·{" "}
-              {scene.targets?.length ?? 0} 个观测目标
-            </p>
-            <p>
-              {scene.capabilities.has_video ? "视频回放可用" : "未接入视频回放"} ·{" "}
-              {scene.capabilities.has_lidar ? "点云回放可用" : "未接入点云回放"}
-            </p>
+          {events.length > limit && (
+            <button className="ads-text-action" onClick={() => setLimit((n) => n + 12)}>显示更多</button>
+          )}
+          <div className="ads-report-preview">
+            <h3>诊断结论</h3>
+            {report ? (
+              <>
+                <p className="ads-context">
+                  报告窗口 {fmt(report.window.start_s)} – {fmt(report.window.end_s)} s ·{" "}
+                  {report.window.target_id == null ? "自动目标" : "目标 " + report.window.target_id}
+                </p>
+                <p>{report.conclusion}</p>
+              </>
+            ) : (
+              <p>运行窗口诊断，或从已保存的报告中选择一份查看结论。</p>
+            )}
+            <button onClick={() => { setPlaying(false); setTab("diagnosis"); }}>
+              {report ? "查看诊断报告" : "打开窗口诊断"}
+            </button>
           </div>
         </aside>
         <ModuleInspector
@@ -266,52 +290,26 @@ function CaseDesk({ scene }: { scene: Scene }) {
               duration={duration}
               onApply={(s, e) => {
                 setBounds([s, e]);
-                setLimit(10);
+                setLimit(4);
               }}
             />
           }
         />
-        <aside className="ads-card ads-events">
-          <div className="ads-section-title">
-            <h2>异常时间线</h2>
-            <span>{events.length} 条</span>
-          </div>
-          <div className="ads-event-list">
-            {events.slice(0, limit).map((e, i) => (
-              <button key={e.source + "-" + i} onClick={() => jump(e)}>
-                <time>{fmt(e.t_s, 3)} s</time>
-                <span>
-                  <b>{e.title}</b>
-                  <small>
-                    {e.module} · {e.source}
-                  </small>
-                </span>
-              </button>
-            ))}
-            {events.length > limit && (
-              <button onClick={() => setLimit((n) => n + 20)}>显示更多</button>
-            )}
-            {!events.length && (
-              <p>
-                {analysis?.value ? "所选范围没有记录异常。" : "正在读取事件…"}
-              </p>
-            )}
-          </div>
-        </aside>
       </section>
       <div hidden={tab !== "diagnosis"}>
-        <WindowControls
-          start={bounds[0]}
-          end={bounds[1]}
-          duration={duration}
-          onApply={(a, b) => setBounds([a, b])}
-        />
         <ReportPanel
           scene={scene}
           start={bounds[0]}
           end={bounds[1]}
           target={target}
           onSeek={jump}
+          onReport={setReport}
+          windowSlot={<WindowControls
+          start={bounds[0]}
+          end={bounds[1]}
+          duration={duration}
+          onApply={(a, b) => setBounds([a, b])}
+          />}
         />
       </div>
       {tab === "data" && (
@@ -320,7 +318,7 @@ function CaseDesk({ scene }: { scene: Scene }) {
           <dl>
             <dt>Record 文件</dt>
             <dd>
-              {scene.filename} · {fmt((scene.size_bytes ?? 0) / 1048576, 2)} MiB
+              {scene.filename} · {fmt(scene.size_bytes == null ? null : scene.size_bytes / 1048576, 2)} MiB
             </dd>
             <dt>SHA-256</dt>
             <dd>
@@ -330,9 +328,14 @@ function CaseDesk({ scene }: { scene: Scene }) {
             <dd>{fmt(duration, 3)} s</dd>
             <dt>数据完整性</dt>
             <dd>{scene.completeness}</dd>
+            <dt>视频 / 点云</dt>
+            <dd>
+              {scene.capabilities.has_video ? "视频回放可用" : "未接入视频回放"} ·{" "}
+              {scene.capabilities.has_lidar ? "点云回放可用" : "未接入点云回放"}
+            </dd>
           </dl>
-          <details open>
-            <summary>Topic 消息计数</summary>
+          <details>
+            <summary>Topic 消息计数（{Object.keys(scene.topics ?? {}).length} 个）</summary>
             <div className="ads-table-wrap">
               <table>
                 <thead>
@@ -435,21 +438,9 @@ export default function ApolloWorkspace() {
     history.replaceState(null, "", u);
   };
   return (
-    <>
-      <TerrainBackdrop
-        view="dashboard"
-        preset="hidden"
-        risk="unknown"
-        animated={false}
-      />
       <main className="ads-workspace">
         <nav className="cockpit-nav" aria-label="驾驶舱导航">
-          <GlassSurface
-            width="100%"
-            height="100%"
-            className="cockpit-nav__glass"
-            borderRadius={14}
-          >
+          <div className="ads-nav-content">
             <div className="cockpit-brand">
               <span className="brand-mark">
                 <img src="/driveguard-mark.png" alt="" />
@@ -466,7 +457,7 @@ export default function ApolloWorkspace() {
                 返回官网
               </a>
             </div>
-          </GlassSurface>
+          </div>
         </nav>
         <div className="ads-workspace-inner">
           <div className="ads-sourcebar">
@@ -538,6 +529,5 @@ export default function ApolloWorkspace() {
           )}
         </div>
       </main>
-    </>
   );
 }

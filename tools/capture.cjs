@@ -2,7 +2,8 @@
 const { chromium, expect } = require("../.local/frontend/node_modules/@playwright/test");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const out = path.join(__dirname, "../private-delivery/screens");
+const delivery = process.env.ADS_CAPTURE_DIR || path.join(__dirname, "../private-delivery");
+const out = path.join(delivery, "screens");
 async function main() {
   await fs.mkdir(out, { recursive: true });
   const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || "chrome", headless: true });
@@ -25,6 +26,7 @@ async function main() {
     await btn("消息消费").click();
     await page.locator(".ads-inspector").screenshot({path:path.join(out,"03-receipts.png")});
     await btn("数据详情").click();
+    await page.locator("summary").filter({hasText:"Topic 消息计数"}).click();
     await expect(page.getByRole("cell",{name:"/apollo/planning", exact:true})).toBeVisible();
     await page.getByRole("region",{name:"场景数据详情"}).screenshot({path:path.join(out,"04-source.png")});
     await btn("诊断与报告").click();

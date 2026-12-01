@@ -1,9 +1,16 @@
 import { useState } from "react";
+import { ArrowRight } from "lucide-react";
 import { Chart, type Series } from "./Plots";
 import { fmt, type Analysis, type Frame, type N, type Scene } from "./data";
 
 const tabs = ["轨迹与净空", "预测与观测", "消息消费", "规划与控制"] as const;
 type Tab = (typeof tabs)[number];
+const moduleNames: Record<Tab, string> = {
+  轨迹与净空: "Planning",
+  预测与观测: "Prediction",
+  消息消费: "跨模块",
+  规划与控制: "Control",
+};
 const curves: Partial<Record<Tab, Series[]>> = {
   轨迹与净空: [
     { key: "clearance_m", name: "实际净空", color: "#267b67" },
@@ -68,6 +75,7 @@ export function ModuleInspector({
     consumed_planning: frame?.consumed_planning, consumed_prediction: frame?.consumed_prediction,
   };
   const [inspect, setInspect] = useState(false);
+  const [measurementsOpen, setMeasurementsOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("轨迹与净空");
   const focused = target ?? analysis?.target_id ?? null;
   const prediction = frame?.predictions.find((p) => p.id === focused);
@@ -82,10 +90,7 @@ export function ModuleInspector({
   return (
     <section className="ads-card ads-inspector" aria-label="多模块分析工作台">
       <div className="ads-section-title">
-        <div>
-          <span>Prediction / Planning / Control</span>
-          <h2>多模块分析工作台</h2>
-        </div>
+        <h2>多模块分析工作台</h2>
         <label>
           分析目标{" "}
           <select
@@ -104,18 +109,17 @@ export function ModuleInspector({
           </select>
         </label>
       </div>
-      {windowSlot}
-      <div className="ads-tabs" aria-label="分析视图">
+      <div className="ads-tabs" role="group" aria-label="分析视图">
         {tabs.map((t) => (
-          <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
-            {t}
+          <button key={t} aria-label={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
+            <span>{t}</span><small>{moduleNames[t]}</small>
           </button>
         ))}
       </div>
       {error && <p role="alert">{error}</p>}
       {curve &&
         (analysis ? (
-          <Chart
+          <Chart key={tab}
             samples={analysis.samples}
             series={curve}
             unit={tab === "规划与控制" ? "m/s" : "m"}
@@ -183,7 +187,7 @@ export function ModuleInspector({
               </strong>
             </div>
           </div>
-          <details open>
+          <details>
             <summary>预测候选轨迹（{prediction?.modes.length ?? 0}）</summary>
             {prediction?.modes.map((m, i) => (
               <p key={i}>
@@ -200,10 +204,10 @@ export function ModuleInspector({
           <div className="ads-receipts">
             {frame?.receipts.map((r, i) => (
               <div key={i}>
-                <b>
-                  {r.from} → {r.to}
-                </b>
-                <span>
+                <h3 aria-label={`${r.from} → ${r.to}`}>
+                  <span>{r.from}</span><ArrowRight size={18} aria-hidden="true" /><span>{r.to}</span>
+                </h3>
+                <p className={r.status === "matched" ? "ads-receipt-status" : "ads-receipt-status ads-uncertain"}>
                   {(
                     {
                       matched: "完整输入头唯一匹配",
@@ -213,9 +217,9 @@ export function ModuleInspector({
                       ambiguous: "多条候选源消息",
                     } as Record<string, string>
                   )[r.status] ?? r.status}
-                </span>
+                </p>
                 <small>
-                  源序号 {r.seq ?? "缺失"} · {fmt(r.t_s, 3)} s
+                  源消息序号 {r.seq ?? "缺失"} · {fmt(r.t_s, 3)} s
                 </small>
                 {r.t_s != null && (
                   <button onClick={() => onSeek(r.t_s!)}>查看源消息</button>
@@ -224,7 +228,7 @@ export function ModuleInspector({
             ))}
           </div>
           {!frame?.receipts.length && <p>此时刻没有可核对的输入引用。</p>}
-          <details open>
+          <details>
             <summary>对齐消息及原始时钟</summary>
             <div className="ads-table-wrap">
               <table>
@@ -284,6 +288,10 @@ export function ModuleInspector({
           </div>
         </>
       )}
+      <details>
+        <summary>调整分析窗口{analysis ? ` · ${fmt(analysis.start_s)} – ${fmt(analysis.end_s)} s` : ""}</summary>
+        {windowSlot}
+      </details>
       {typeof analysis?.method === "string" && (
         <details>
           <summary>分析口径与时钟</summary>
@@ -291,9 +299,9 @@ export function ModuleInspector({
         </details>
       )}
       {analysis && (
-        <details>
+        <details open={measurementsOpen} onToggle={(e) => setMeasurementsOpen(e.currentTarget.open)}>
           <summary>窗口逐时测量（{analysis.samples.length} 个采样点）</summary>
-          <div className="ads-table-wrap">
+          {measurementsOpen && <div className="ads-table-wrap">
             <table>
               <thead>
                 <tr>
@@ -320,7 +328,7 @@ export function ModuleInspector({
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
         </details>
       )}
     </section>

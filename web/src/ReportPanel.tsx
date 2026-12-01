@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Play, Search } from "lucide-react";
+import { Download, Play } from "lucide-react";
 import { fmt, scenePath, url, useJob, useResource } from "./data";
 import type { Evidence, History, N, Report, Scene } from "./data";
 
@@ -56,10 +56,8 @@ function EvidenceList({
           <time>{fmt(e.t_s, 3)} s</time>
           <span>
             <strong>{e.title}</strong>
-            <small>
-              {e.module} · {e.id} · {e.source}
-            </small>
-            {e.detail}
+            <span className="ads-evidence-detail">{e.detail}</span>
+            <small>{e.module} · {e.id} · {e.source}</small>
           </span>
         </button>
       ))}
@@ -78,12 +76,16 @@ export function ReportPanel({
   end,
   target,
   onSeek,
+  onReport,
+  windowSlot,
 }: {
   scene: Scene;
   start: number;
   end: number;
   target: N;
-  onSeek: (e: Evidence) => void;
+  onSeek: (e: Evidence, window: Report["window"]) => void;
+  onReport: (report: Report | undefined) => void;
+  windowSlot: React.ReactNode;
 }) {
   const [reportId, setReportId] = useState("");
   const [revision, refresh] = useState(0);
@@ -107,23 +109,20 @@ export function ReportPanel({
   );
   const report =
     task.job?.report?.id === reportId ? task.job.report : detail?.value;
+  useEffect(() => { onReport(report); }, [report, onReport]);
   const modelReview = report?.model_review as
     | { status?: string; rationale?: string; reason?: string; model?: string }
     | undefined;
   return (
-    <section className="ads-card" aria-label="诊断任务与报告">
+    <section className="ads-card ads-diagnosis" aria-label="诊断任务与报告">
       <div className="ads-section-title">
         <div>
-          <span>证据链与报告</span>
           <h2>窗口诊断</h2>
+          <p className="ads-context">
+            {fmt(start)} – {fmt(end)} s · {target == null ? "自动选取目标" : "目标 " + target}
+          </p>
         </div>
-        <Search size={20} />
-      </div>
-      <div className="ads-task-actions">
-        <span>
-          {fmt(start)} – {fmt(end)} s ·{" "}
-          {target == null ? "自动选取目标" : "目标 " + target}
-        </span>
+        <div className="ads-task-actions">
         <label>
           <input
             type="checkbox"
@@ -153,9 +152,14 @@ export function ReportPanel({
           }
         >
           <Play size={14} />
-          启动诊断
+          {task.active ? "诊断中…" : "启动诊断"}
         </button>
+        </div>
       </div>
+      <details>
+        <summary>调整诊断窗口</summary>
+        {windowSlot}
+      </details>
       <JobState state={task} />
       <div className="ads-history">
         <label>
@@ -184,12 +188,10 @@ export function ReportPanel({
       {detail?.error && <p role="alert">{detail.error}</p>}
       {report && (
         <article aria-label="本次运行诊断报告" className="ads-report">
-          <header className="cockpit-report__topbar">
+          <header className="ads-report-header">
             <div>
-              <p>
-                本平台重新执行 · {new Date(report.created_at).toLocaleString()}
-              </p>
               <h2>{report.scene.name} 诊断报告</h2>
+              <p className="ads-context">本平台重新执行 · {new Date(report.created_at).toLocaleString()} · 窗口 {fmt(report.window.start_s)} – {fmt(report.window.end_s)} s</p>
             </div>
             <a
               className="ads-button"
@@ -200,31 +202,32 @@ export function ReportPanel({
               导出 JSON
             </a>
           </header>
+          <section className="ads-verdict">
+            <h3>诊断结论</h3>
+            <p>{report.conclusion}</p>
+            {report.candidates.length > 0 && (
+              <div className="ads-candidates">
+                {report.candidates.map(c => (
+                  <span key={c.module}>{c.module} · {c.evidence_ids.length} 条证据</span>
+                ))}
+              </div>
+            )}
+          </section>
           <div className="ads-report-grid">
             <section>
-              <h3>诊断结论</h3>
-              <p>{report.conclusion}</p>
-              <dl>
-                <dt>输入与范围</dt>
-                <dd>
-                  {report.scene.filename} · {fmt(report.window.start_s)}–
-                  {fmt(report.window.end_s)} s ·{" "}
-                  {report.window.target_id ?? "自动目标"}
-                </dd>
-                <dt>数据覆盖</dt>
-                <dd>
-                  {report.scene.completeness ?? "未记录"} ·{" "}
-                  {Object.keys(report.scene.topics ?? {}).length} 个 Topic
-                </dd>
-                <dt>候选模块</dt>
-                <dd>
-                  {report.candidates
-                    .map(
-                      (c) => `${c.module}（${c.evidence_ids.length} 条证据）`,
-                    )
-                    .join("、") || "证据不足"}
-                </dd>
-              </dl>
+              <h3>可回放证据 · {report.evidence.length}</h3>
+              <EvidenceList key={report.id} items={report.evidence} onSeek={(e) => onSeek(e, report.window)} />
+            </section>
+            <aside>
+              <h3>排查建议</h3>
+              <ul>
+                {report.recommendations.map((v) => <li key={v}>{v}</li>)}
+              </ul>
+              <details>
+                <summary>输入文件与数据覆盖</summary>
+                <p>{report.scene.filename} · {report.window.target_id == null ? "自动目标" : "目标 " + report.window.target_id}</p>
+                <p>{report.scene.completeness ?? "未记录"} · {Object.keys(report.scene.topics ?? {}).length} 个 Topic</p>
+              </details>
               {report.trajectory_control && (
                 <details>
                   <summary>
@@ -241,32 +244,16 @@ export function ReportPanel({
                   )}
                 </details>
               )}
-              <h3>排查建议</h3>
-              <ul>
-                {report.recommendations.map((v) => (
-                  <li key={v}>{v}</li>
-                ))}
-              </ul>
-              <h3>分析限制</h3>
-              <ul>
-                {report.limitations.map((v) => (
-                  <li key={v}>{v}</li>
-                ))}
-              </ul>
+              <details>
+                <summary>分析限制（{report.limitations.length}）</summary>
+                <ul>{report.limitations.map((v) => <li key={v}>{v}</li>)}</ul>
+              </details>
               {modelReview?.status && modelReview.status !== "disabled" && (
                 <p>
                   模型复核 · {modelReview.model} ·{" "}
                   {modelReview.rationale ?? modelReview.reason}
                 </p>
               )}
-            </section>
-            <aside>
-              <h3>可回放证据 · {report.evidence.length}</h3>
-              <EvidenceList
-                key={report.id}
-                items={report.evidence}
-                onSeek={onSeek}
-              />
             </aside>
           </div>
         </article>

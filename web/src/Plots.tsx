@@ -238,6 +238,19 @@ export function Chart({
   const x = (t: number) => 62 + ((t - t0) / Math.max(t1 - t0, 0.000001)) * 590;
   const y = (v: number) => 18 + ((high - v) / (high - low)) * 118;
   const point = at === null ? null : samples[Math.min(at, samples.length - 1)];
+  // SVGs preserve their aspect ratio. Convert through their actual screen transform
+  // so a click still selects the correct sample when the chart is letterboxed.
+  function nearestSample(svg: SVGSVGElement, clientX: number, clientY: number) {
+    const matrix = svg.getScreenCTM();
+    if (!matrix) return null;
+    const position = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
+    const t = t0 + Math.max(0, Math.min(1, (position.x - 62) / 590)) * (t1 - t0);
+    let nearest = 0;
+    for (let i = 1; i < samples.length; i++) {
+      if (Math.abs(t - samples[i].t_s) < Math.abs(t - samples[nearest].t_s)) nearest = i;
+    }
+    return nearest;
+  }
   const paths = series.map((s) => {
     let first = true;
     const d = samples
@@ -286,26 +299,10 @@ export function Chart({
         viewBox="0 0 680 166"
         aria-label="窗口测量曲线"
         role="img"
-        onPointerMove={(e) => {
-          const box = e.currentTarget.getBoundingClientRect();
-          const t =
-            t0 +
-            Math.max(
-              0,
-              Math.min(
-                1,
-                (((e.clientX - box.left) / box.width) * 680 - 62) / 590,
-              ),
-            ) *
-              (t1 - t0);
-          let index = 0;
-          for (let i = 1; i < samples.length; i++)
-            if (Math.abs(t - samples[i].t_s) < Math.abs(t - samples[index].t_s))
-              index = i;
-          setAt(index);
-        }}
-        onClick={() => {
-          if (point) onSeek(point.t_s);
+        onPointerMove={(e) => setAt(nearestSample(e.currentTarget, e.clientX, e.clientY))}
+        onClick={(e) => {
+          const index = nearestSample(e.currentTarget, e.clientX, e.clientY);
+          if (index !== null) onSeek(samples[index].t_s);
         }}
       >
         {[low, (low + high) / 2, high].map((v) => (
