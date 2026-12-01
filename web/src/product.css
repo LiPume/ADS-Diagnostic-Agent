@@ -626,3 +626,8 @@
 }
 
 .ads-fields { max-height: 20rem; overflow: auto; padding: 12px; background: #e6eee8; color: #17382e; font-size: 12px; }
+
+/* Keep the top and bottom panels within the evidence rail during a screen transition. */
+.cockpit-diagnosis__evidence {
+  padding-block: 6px;
+}
