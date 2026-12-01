@@ -1,0 +1,62 @@
+// Capture only the running product. The exported report supplies the evidence time.
+const { chromium, expect } = require("../.local/frontend/node_modules/@playwright/test");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const out = path.join(__dirname, "../private-delivery/screens");
+async function main() {
+  await fs.mkdir(out, { recursive: true });
+  const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || "chrome", headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, deviceScaleFactor: 1, locale: "zh-CN" });
+    const exceptions = [];
+    page.on("pageerror", error => exceptions.push(String(error)));
+    const port = "http://127.0.0.1:5173";
+    const go = (query) => page.goto(port + "/?" + new URLSearchParams(query));
+    const btn = (name) => page.getByRole("button", { name, exact: true });
+    await go({ source:"apollo", scene:"scene03" });
+    await expect(page.getByRole("heading", { name:"Apollo Scene 03" })).toBeVisible();
+    await page.getByLabel("分析目标").selectOption("428");
+    const range = page.getByLabel("Record 回放时间");
+    await range.click({position: {x: Math.round((await range.boundingBox()).width * .70), y: 7}});
+    await expect(page.locator(".ads-bev svg text").filter({hasText:"自车"})).toBeVisible();
+    await page.screenshot({path:path.join(out, "01-apollo-replay.png")});
+    await btn("预测与观测").click();
+    await page.locator(".ads-inspector").screenshot({path:path.join(out,"02-prediction.png")});
+    await btn("消息消费").click();
+    await page.locator(".ads-inspector").screenshot({path:path.join(out,"03-receipts.png")});
+    await btn("数据详情").click();
+    await expect(page.getByRole("cell",{name:"/apollo/planning", exact:true})).toBeVisible();
+    await page.getByRole("region",{name:"场景数据详情"}).screenshot({path:path.join(out,"04-source.png")});
+    await btn("诊断与报告").click();
+    await btn("启动诊断").click();
+    const report = page.locator("article.ads-report");
+    await expect(report).toBeVisible({ timeout:30000 });
+    await report.screenshot({path:path.join(out,"05-report.png")});
+    const [download] = await Promise.all([page.waitForEvent("download"), report.getByRole("link").click()]);
+    const dest = path.join(out,"..","scene03-report.json");
+    await download.saveAs(dest);
+    const result = JSON.parse(await fs.readFile(dest, "utf8"));
+    if (result.origin !== "live" || result.scene_id !== "scene03" || !result.evidence.length) throw Error("导出不是本次场景的有效证据报告。");
+    const finding = result.evidence.find(e => e.source === "prediction_error");
+    if (!finding) throw Error("本次报告缺少可核对的预测误差证据");
+    await report.locator(".ads-evidence button").filter({hasText:finding.id}).click();
+    await expect(range).toBeVisible();
+    const seek = Number(await range.inputValue());
+    if (Math.abs(seek-finding.t_s) > .011) throw Error("证据与回放游标不一致");
+    await go({source:"nuscenes"});
+    const video = page.getByTestId("cockpit-scene-video-entry");
+    await expect.poll(() => video.evaluate(v => v.readyState),{timeout:30000}).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => video.evaluate(v => v.videoWidth)).toBeGreaterThan(0);
+    await page.screenshot({path:path.join(out,"06-nuscenes.png")});
+    await btn("报告档案").click();
+    const history = page.getByLabel("已保存的道路报告");
+    await expect.poll(()=>history.locator("option").count()).toBeGreaterThan(1);
+    await history.selectOption({index:1});
+    await expect(page.getByRole("link",{name:"导出 JSON"})).toBeVisible();
+    await btn("在驾驶舱打开").click();
+    await expect(page.getByRole("region",{name:"诊断报告"})).toBeVisible({timeout:20000});
+    if (exceptions.length) throw Error(exceptions.join("\n"));
+    console.log(JSON.stringify({report_id:result.id, target:result.window.target_id, seek, screenshots:6, uncaught_errors:exceptions.length}));
+  } finally { await browser.close(); }
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});
