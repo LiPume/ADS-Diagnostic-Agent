@@ -58,11 +58,6 @@ async function main() {
     await page.screenshot({ path: path.join(out, "01-apollo-replay.png") });
     await page.locator(".cockpit-evidence-stack").screenshot({ path: path.join(out, "02-prediction.png") });
 
-    // 03-receipts.png (Prediction -> Planning -> Control chain)
-    await page.getByRole("tab", { name: "证据链", exact: true }).click();
-    await page.waitForTimeout(350);
-    await page.locator(".cockpit-evidence-stack").screenshot({ path: path.join(out, "03-receipts.png") });
-
     // 04-source.png (Raw details & Topic counts modal)
     await page.getByRole("button", { name: /原始报文/ }).first().click();
     const rawDialog = page.getByRole("dialog", { name: "原始报文与场景数据详情" });
@@ -74,9 +69,14 @@ async function main() {
     await page.keyboard.press("Escape");
     await expect(rawDialog).toBeHidden();
 
-    // Unpin & run diagnosis -> 05-report.png & scene03-report.json
+    // Unpin & open 03 智能体诊断 -> 03-receipts.png (clean Chinese module chain + diagnosis console)
     await page.getByRole("button", { name: /已固定预测|取消固定/ }).first().click();
     await btn("03 智能体诊断").click();
+    await expect(page.locator(".cockpit-experience")).toHaveAttribute("data-active-screen", "diagnosis");
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: path.join(out, "03-receipts.png") });
+
+    // Run diagnosis -> 05-report.png & scene03-report.json
     await page.getByRole("tab", { name: "离线诊断" }).click();
     await page.getByTestId("start-diagnosis-btn").click();
     await expect(page.locator(".cockpit-experience")).toHaveAttribute(

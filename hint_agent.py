@@ -10,6 +10,7 @@ impersonating an agent report with offline rules.
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, Callable
 
@@ -180,17 +181,72 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
 
 
 SYSTEM_PROMPT = """你是基于 HINT 方法的自动驾驶多模块故障诊断智能体。
-你的任务是根据真实日志的实时 STL 规约监测结果、6 项 HINT 诊断 Skills 初步发现以及你主动调用工具核实的数据，定位最可能的故障根因模块并给出有证据支撑的中文诊断报告。
+你的任务是根据真实日志的实时安全规约监测结果、6 项 HINT 模块诊断技能初步发现以及你主动调用工具核实的数据，定位最可能的故障根因模块并给出清晰易懂、有精确时刻支撑的中文诊断报告。
 
 核心诊断护栏（必须遵守）：
 1. 必须先至少调用 1 次查询工具（例如 `trace_consumption_chain`、`get_speed_alignment_snapshot` 或 `inspect_module_window`）核实关键时刻的跨模块事实，再调用 `submit_final_diagnosis`。
-2. **静止障碍物门控**：若目标位移 ≤1m 且速度 ≤0.3m/s，零条预测轨迹属于正常行为，不得据此归咎 Prediction。
-3. **输出语义完整性门控**：若预测虽有轨迹但 priority=IGNORE，应高度怀疑 Prediction 输出语义污染。
-4. **低速等价门控**：若规划速度与控制参考速度均 ≤0.2m/s，车辆停滞应优先核查上游 Planning 决策，不得仅因低速归咎 Control。
-5. **输入头核实原则**：只有完整输入头唯一匹配（matched）才能确认消费关系；未匹配/缺引用须如实说明，不得伪造因果链。
-6. **证据不足诚实原则**：若所有工具与证据均未发现明确模块故障，root_cause_module 必须填 null，并说明证据不足。
+2. 静止障碍物门控：若目标位移 ≤1m 且速度 ≤0.3m/s，零条预测轨迹属于正常行为，不得据此归咎预测模块。
+3. 输出语义完整性门控：若预测虽有轨迹但优先级被标为忽略（IGNORE），应高度怀疑预测模块输出污染。
+4. 低速等价门控：若规划速度与控制参考速度均 ≤0.2m/s，车辆停滞应优先核查上游规划决策，不得仅因低速归咎控制模块。
+5. 传递核实原则：只有下游完整输入头唯一匹配（matched）才能确认消息传递关系；未匹配或缺失引用须如实说明，不得伪造因果链。
+6. 证据不足诚实原则：若所有工具与证据均未发现明确模块故障，root_cause_module 必须填 null，并说明证据不足。
 7. 所有 `evidence_ids` 必须严格从输入提供的已知证据编号（如 E0001）中选择，禁止编造编号。
-8. 表达简洁、专业、面向工程师，结论先行，不要堆砌冗长客套话。"""
+
+语言与表达规范（极其重要，面向非底层协议开发者的直观报告）：
+8. `root_cause_module` 和 `causal_chain[].module` 字段仍填写标准模块名（Prediction / Planning / Control / Perception / null）供程序解析；
+9. 但所有面向人类阅读的文本字段（`conclusion`、`rationale`、`causal_chain[].stage`、`causal_chain[].observation`、`recommendations`、`limitations`）**必须使用通俗、直白、流畅的中文**：
+   - 必须保留**精确秒数**（如「35.00 秒」「43.20 秒」「43.35 秒」）和**具体物理数值**（如「偏差 82.6 米」「车速 5.6 m/s」）以体现严谨性；
+   - **禁止**直接堆砌英文代码常量、协议字段名或括号缩写（例如禁止写 NO_COLLISION、NO_STUCK、SAFE_MERGE、STOP_REASON_OBSTACLE、PLANNING_ERROR、is_static=true、priority=IGNORE、exact_ref_point_matched=false、unmatched、E0001 或 #142431 这类内部报文序号）；
+   - 请直接用中文表达含义，例如：写「防碰撞安全间距」而非「NO_COLLISION」，写「停车避让决策」而非「STOP_REASON_OBSTACLE」，写「将行驶中的目标误判为静止」而非「is_static=true」，写「预测模块 / 规划模块 / 控制模块」而非英文模块名，写「目标 100」而非「#100」。"""
+
+
+_JARGON_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    (r"\bSTOP_REASON_OBSTACLE\b", "障碍物停车避让"),
+    (r"\bSTOP_REASON_DESTINATION\b", "到达终点停车"),
+    (r"\bSTOP_REASON_SIGNAL\b", "红灯停车"),
+    (r"\bSTOP_REASON_STOP_SIGN\b", "停牌让行停车"),
+    (r"\bPLANNING_ERROR\b", "规划器报错"),
+    (r"\bNO_COLLISION\b", "防碰撞安全间距"),
+    (r"\bNO_STUCK\b", "车辆无故停滞限制"),
+    (r"\bSAFE_LANE_CHANGE\b", "安全变道间距"),
+    (r"\bOBSTACLE_NUDGE\b", "绕障安全间距"),
+    (r"\bSAFE_MERGE\b", "安全汇入间距"),
+    (r"\bNO_STOP_IN_JUNCTION\b", "路口禁止停滞"),
+    (r"\bRED_LIGHT_COMPLIANCE\b", "红灯合规停车"),
+    (r"\bSTOP_LINE_COMPLIANCE\b", "停止线合规让行"),
+    (r"is_static\s*=\s*(?:true|True)", "将目标误判为静止"),
+    (r"is_static\s*=\s*(?:false|False)", "判定为运动目标"),
+    (r"priority\s*=\s*IGNORE", "优先级被标为忽略"),
+    (r"exact_ref_point_matched\s*=\s*(?:false|False)", "参考轨迹点未精确对齐"),
+    (r"\bE-?STOP\b", "紧急制动"),
+    (r"\bLEFT_NUDGE\b", "向左绕障"),
+    (r"\bRIGHT_NUDGE\b", "向右绕障"),
+    (r"\bSTATUS_OK\b", "正常状态"),
+    (r"\bunmatched\b", "未匹配到上游指令"),
+    (r"\bmissing_header\b", "缺少上游引用信息"),
+    (r"\bPrediction\b", "预测模块"),
+    (r"\bPlanning\b", "规划模块"),
+    (r"\bControl\b", "控制模块"),
+    (r"\bPerception\b", "感知模块"),
+    (r"\bLocalization\b", "定位模块"),
+    (r"\bSTL\b", "安全规约"),
+    (r"（\s*防碰撞安全间距\s*）", ""),
+    (r"\(\s*防碰撞安全间距\s*\)", ""),
+)
+
+
+def humanize_chinese_text(text: str) -> str:
+    """Replace stray raw protocol enums/English module tags with natural Chinese while preserving timestamps & numbers."""
+    out = (text or "").strip()
+    if not out:
+        return out
+    for pattern, repl in _JARGON_REPLACEMENTS:
+        out = re.sub(pattern, repl, out)
+    # Clean duplicated "模块模块" or redundant brackets left after substitution
+    out = re.sub(r"(预测|规划|控制|感知|定位)模块\s*模块", r"\1模块", out)
+    out = re.sub(r"（\s*）|\(\s*\)", "", out)
+    out = re.sub(r"\s{2,}", " ", out)
+    return out.strip()
 
 
 def _compact_json(obj: Any, max_chars: int = 4200) -> str:
@@ -554,6 +610,13 @@ def run_hint_agent(
     if submitted is None:
         raise AgentDiagnosisError("invalid_output", "模型在最大推理步数内未提交合法的结构化诊断结论。")
 
+    clean_chain = []
+    for c in submitted.causal_chain:
+        item = c.model_dump()
+        item["stage"] = humanize_chinese_text(item.get("stage", ""))
+        item["observation"] = humanize_chinese_text(item.get("observation", ""))
+        clean_chain.append(item)
+
     return {
         "status": "completed",
         "provider": provider,
@@ -561,12 +624,12 @@ def run_hint_agent(
         "profile_id": profile_id,
         "root_cause_module": submitted.root_cause_module,
         "confidence": round(float(submitted.confidence), 3),
-        "conclusion": submitted.conclusion,
-        "rationale": submitted.rationale,
-        "causal_chain": [c.model_dump() for c in submitted.causal_chain],
+        "conclusion": humanize_chinese_text(submitted.conclusion),
+        "rationale": humanize_chinese_text(submitted.rationale),
+        "causal_chain": clean_chain,
         "evidence_ids": submitted.evidence_ids,
-        "recommendations": submitted.recommendations,
-        "limitations": submitted.limitations,
+        "recommendations": [humanize_chinese_text(r) for r in submitted.recommendations],
+        "limitations": [humanize_chinese_text(l) for l in submitted.limitations],
         "tool_calls": tool_calls_log,
         "llm_calls": llm_calls_meta,
         "usage": {
@@ -600,17 +663,26 @@ def _summarize_tool_output(name: str, out: Any) -> str:
         return str(out["error"])[:120]
     if name == "get_speed_alignment_snapshot":
         anc = out.get("anchor") or {}
-        return f"锚点 {out.get('anchor_s')}s：规划速度 {anc.get('plan_v_mps')} m/s，控制参考 {anc.get('control_speed_ref_mps')} m/s，实测 {anc.get('chassis_speed_mps')} m/s"
+        return f"在 {out.get('anchor_s')} 秒核对车速：规划目标 {anc.get('plan_v_mps')} m/s，控制参考 {anc.get('control_speed_ref_mps')} m/s，实测 {anc.get('chassis_speed_mps')} m/s"
     if name == "trace_consumption_chain":
         ds = out.get("downstream") or {}
         up = out.get("upstream_receipts") or []
-        statuses = " / ".join(f"{r.get('from')}→{r.get('to')}:{r.get('status')}" for r in up)
-        return f"{out.get('t_s')}s 上游[{statuses}]；顺向消费={ds.get('directly_consumed')}"
+        st_map = {"matched": "已传递", "unmatched": "未匹配", "missing_header": "缺关联头", "no_consumer": "无下游"}
+        m_map = {"prediction": "预测", "planning": "规划", "control": "控制"}
+        statuses = "；".join(
+            f"{m_map.get(r.get('from'), r.get('from'))}→{m_map.get(r.get('to'), r.get('to'))}{st_map.get(r.get('status'), '未核实')}"
+            for r in up
+        )
+        direct_txt = "已直接传递至下游规划" if ds.get("directly_consumed") else "处于规划采样间隙"
+        return f"在 {out.get('t_s')} 秒核验传递链：{statuses}（{direct_txt}）"
     if name == "run_diagnostic_skill":
-        return f"{out.get('skill')}：{out.get('status')} — {out.get('summary', '')}"[:140]
+        st_zh = {"anomalous": "检出异常", "passed": "正常通过", "not_applicable": "不适用"}.get(out.get("status"), "")
+        return f"{out.get('title') or out.get('skill')}（{st_zh}）：{out.get('summary', '')}"[:140]
     if name == "inspect_module_window":
-        return f"{out.get('module')} 窗口共 {out.get('total_messages', 0)} 条，抽样 {len(out.get('samples') or [])} 条"
+        mod_zh = {"prediction": "预测模块", "planning": "规划模块", "control": "控制模块"}.get(str(out.get("module")).lower(), str(out.get("module")))
+        return f"核查{mod_zh}时间窗，共 {out.get('total_messages', 0)} 帧记录，抽样 {len(out.get('samples') or [])} 帧"
     if name == "get_obstacle_forecast_detail":
         pr = out.get("prediction") or {}
-        return f"目标 #{out.get('obstacle_id')} @ {out.get('t_s')}s：static={pr.get('is_static')}, priority={pr.get('priority')}, modes={pr.get('mode_count')}"
-    return "已完成查询"
+        st_txt = "判定静止" if pr.get("is_static") else "判定运动"
+        return f"在 {out.get('t_s')} 秒检查目标 {out.get('obstacle_id')}：{st_txt}，输出 {pr.get('mode_count') or 0} 条预测轨迹"
+    return "已完成数据核查"

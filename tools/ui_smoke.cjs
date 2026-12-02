@@ -193,13 +193,21 @@ async function apolloFlow(page) {
     await page.getByRole("button", { name: /固定当前预测版本|固定预测版本/ }).first().click();
     await expect(page.getByTestId("apollo-3d-pin-hud")).toContainText("46.38 m");
 
-    // Verify Prediction -> Planning -> Control verified header consumption chain
-    await page.getByRole("tab", { name: "证据链", exact: true }).click();
-    await expect(page.locator(".ev-chain")).toContainText("#10081");
-    await expect(page.locator(".ev-chain")).toContainText("#3838");
-    await expect(page.locator(".ev-chain")).toContainText("#48969");
-    await page.waitForTimeout(350);
-    await screenshot("apollo-evidence", page);
+    // Verify 02 分析工作台 stays cleanly scoped to 3 module tabs (NO 证据链 tab before diagnosis)
+    await expect(page.getByRole("tab", { name: "预测", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "规划", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "控制", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "证据链", exact: true })).toHaveCount(0);
+
+    // Verify scrolling inside 02 right monitor panel NEVER jumps to 03/04
+    const monitorBox = await page.locator(".cockpit-monitor").boundingBox();
+    assert.ok(monitorBox, "找不到 02 右侧实时监测面板");
+    await page.mouse.move(monitorBox.x + monitorBox.width * 0.5, monitorBox.y + monitorBox.height * 0.75);
+    for (let i = 0; i < 6; i++) {
+      await page.mouse.wheel(0, 320);
+      await page.waitForTimeout(50);
+    }
+    await expect(cockpit).toHaveAttribute("data-active-screen", "live");
 
     // Verify raw JSON & Topic counts on-demand dialog
     await page.getByRole("button", { name: /原始报文/ }).first().click();
@@ -229,14 +237,39 @@ async function apolloFlow(page) {
     await expect.poll(async () => Math.abs(Number(await liveSlider.inputValue()) - before)).toBeGreaterThan(0.1);
   });
 
-  await step("Apollo 03 离线 HINT 诊断、04 诊断报告生成、JSON 导出与证据三维回跳", async () => {
+  await step("Apollo 03 中文数据传递链路、滚动防误触与离线 HINT 诊断", async () => {
+    // Seek back to 14.98731s so 03 shows the verified Prediction -> Planning -> Control chain
+    await setRangeValue(liveSlider, 14.98731);
+    await page.waitForTimeout(450);
+
     await button(page, "03 智能体诊断").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "diagnosis");
+    await page.waitForTimeout(350);
+
+    // Verify crisp Chinese chain cards (no raw #seq or cryptic OK)
+    const chain = page.locator(".ev-chain");
+    await expect(chain).toContainText("预测模块");
+    await expect(chain).toContainText("规划模块");
+    await expect(chain).toContainText("控制模块");
+    await expect(chain).toContainText("已传递");
+    await expect(chain).toContainText("时刻 14.99 秒");
+    await screenshot("apollo-evidence", page);
+
+    // Verify scrolling inside 03 bottom-right Diagnosis Console NEVER jumps to 04
+    const diagActionBox = await page.locator(".cockpit-diagnosis__action").boundingBox();
+    assert.ok(diagActionBox, "找不到 03 右下角故障诊断控制台");
+    await page.mouse.move(diagActionBox.x + diagActionBox.width * 0.5, diagActionBox.y + diagActionBox.height * 0.6);
+    for (let i = 0; i < 6; i++) {
+      await page.mouse.wheel(0, 360);
+      await page.waitForTimeout(50);
+    }
+    await expect(cockpit).toHaveAttribute("data-active-screen", "diagnosis");
+
     await page.getByRole("tab", { name: "离线诊断" }).click();
     await page.getByTestId("start-diagnosis-btn").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "report", { timeout: 35000 });
-    await expect(reportRegion).toContainText("Prediction");
-    await expect(reportRegion).toContainText("HINT 六项诊断技能执行结果");
+    await expect(reportRegion).toContainText("预测模块");
+    await expect(reportRegion).toContainText("六项模块专项核验结果");
     await page.waitForTimeout(500);
     await screenshot("apollo-report", page);
 
@@ -268,7 +301,7 @@ async function apolloFlow(page) {
     await expect
       .poll(async () => Math.abs(Number(await liveSlider.inputValue()) - finding.t_s))
       .toBeLessThan(0.011);
-    const expectedErr = (finding.detail.match(/(\d+\.\d+)\s*m/) || [])[1];
+    const expectedErr = (finding.detail.match(/(\d+\.\d+)\s*(?:m|米)/) || [])[1];
     assert.ok(expectedErr, "无法从证据文本解析误差数值：" + finding.detail);
     await expect(page.getByTestId("apollo-3d-pin-hud")).toContainText(`${expectedErr} m`);
     await page.waitForTimeout(850);

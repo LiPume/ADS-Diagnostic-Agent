@@ -459,11 +459,15 @@ def run_job(scene_id, token, progress, cancelled):
                 int((time.perf_counter() - t_step) * 1000),
             )
             raise RuntimeError(exc.message) from exc
+        rc_raw = agent_result.get("root_cause_module")
+        rc_zh = {"Prediction": "预测模块", "Planning": "规划模块", "Control": "控制模块"}.get(
+            str(rc_raw or ""), str(rc_raw or "证据不足")
+        )
         _trace_update_step(
             trace_key,
             "agent_reasoning",
             "done",
-            f"完成 {len(agent_result['tool_calls'])} 次工具调用，定位：{agent_result.get('root_cause_module') or '证据不足'}",
+            f"完成 {len(agent_result['tool_calls'])} 次工具调用，定位：{rc_zh}",
             int((time.perf_counter() - t_step) * 1000),
         )
 

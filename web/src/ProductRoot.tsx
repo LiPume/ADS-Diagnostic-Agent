@@ -1318,9 +1318,6 @@ export default function ProductRoot() {
     const steeringVal = ch?.steering ?? egoMotion?.steering ?? null;
     const evCount = apolloAnalysis?.events.length ?? apolloScene?.events?.length ?? 0;
     const speedMps = ego?.speed_mps ?? ch?.speed_mps ?? null;
-    const receiptAllMatched =
-      (apolloFrame?.receipts.length ?? 0) > 0 &&
-      apolloFrame!.receipts.every((r) => r.status === "matched");
 
     return {
       currentObjects:
@@ -1354,18 +1351,10 @@ export default function ProductRoot() {
           label: "焦点目标",
           value:
             selectedTargetId != null
-              ? `#${selectedTargetId}`
+              ? `目标 ${selectedTargetId}`
               : apolloAnalysis?.target_id != null
-                ? `#${apolloAnalysis.target_id}`
+                ? `目标 ${apolloAnalysis.target_id}`
                 : "无",
-        },
-        {
-          label: "跨模块消费链",
-          value: receiptAllMatched
-            ? "预测 → 规划 → 控制已核实"
-            : apolloFrame
-              ? "部分未采样"
-              : "读取中",
         },
       ],
     };
@@ -1399,18 +1388,18 @@ export default function ProductRoot() {
 
   const lidarSlot = isApollo ? (
     cockpitScreen === "diagnosis" ? (
-      <div className="cockpit-lidar-slot apollo-evidence-card">
+      <div className="cockpit-lidar-slot apollo-evidence-card" data-cockpit-wheel-trap="">
         <div className="panel-title apollo-panel-title">
-          <span>跨模块消费与传播证据链</span>
+          <span>模块数据传递链路</span>
           <button
             type="button"
             className="apollo-raw-trigger"
             onClick={() => setRawModalState({ open: true, kind: "consumed_planning" })}
           >
-            查看原始消息头
+            查看原始报文
           </button>
         </div>
-        <div className="apollo-module-body" data-cockpit-scroll-surface="">
+        <div className="apollo-module-body" data-lenis-prevent-wheel="">
           <EvidenceChainGraph
             frame={apolloFrame}
             pinnedPrediction={pinnedPrediction}
@@ -1965,8 +1954,8 @@ export default function ProductRoot() {
           }}
           liveHeading={{
             index: "02 / 分析工作台",
-            line1: "三维场景与模块证据，",
-            line2: "逐帧同步联动",
+            line1: "三维场景与模块数据，",
+            line2: "逐帧同步查看",
           }}
           diagnosisHeading={{
             index: "03 / 智能体诊断",
@@ -2009,9 +1998,13 @@ export default function ProductRoot() {
             capabilities.has3DReconstruction
               ? {
                   title: "三维场景重建",
-                  badge: capabilities.hasHdMap ? "高精地图已载入" : "局部三维视图",
+                  badge: !apolloEnv
+                    ? "正在加载道路数据…"
+                    : capabilities.hasHdMap
+                      ? "高精地图已载入"
+                      : "局部三维视图",
                 }
-              : { title: "前视视频回放", badge: "同步追踪" }
+              : { title: "前视视频回放", badge: roadSceneLoading ? "正在加载视频数据…" : "同步追踪" }
           }
           liveStageFooter={timelineNode}
           diagnosisStageLabel={

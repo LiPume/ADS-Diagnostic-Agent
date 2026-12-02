@@ -135,6 +135,11 @@ def prepare(upstream: Path, output: Path) -> None:
     )
     insert(
         entry,
+        '<div className="scene-rail cockpit-glass-panel" aria-label="可选场景">',
+        '<div className="scene-rail cockpit-glass-panel" aria-label="可选场景" data-cockpit-wheel-trap="">',
+    )
+    insert(
+        entry,
         "          {active ? (",
         "          {railToolbar}\n          {active ? (",
     )
@@ -171,6 +176,16 @@ def prepare(upstream: Path, output: Path) -> None:
         '<div ref={videoSlotRef} className="cockpit-video-slot cockpit-video-slot--analysis" />',
         '<div ref={videoSlotRef} className={`cockpit-video-slot cockpit-video-slot--analysis ${stageFooter ? "has-stage-footer" : ""}`} />{stageFooter}',
     )
+    insert(
+        live,
+        '<div ref={evidenceSlotRef} className="cockpit-evidence-stack cockpit-persistent-evidence-slot" />',
+        '<div ref={evidenceSlotRef} className="cockpit-evidence-stack cockpit-persistent-evidence-slot" data-cockpit-wheel-trap="" />',
+    )
+    insert(
+        live,
+        '<aside className="cockpit-monitor cockpit-glass-panel" aria-label="实时监测">',
+        '<aside className="cockpit-monitor cockpit-glass-panel" aria-label="实时监测" data-lenis-prevent-wheel="" data-cockpit-wheel-trap="">',
+    )
 
     diag = output / "src/cockpit/GlobalDiagnosisScreen.tsx"
     insert(
@@ -197,6 +212,52 @@ def prepare(upstream: Path, output: Path) -> None:
         diag,
         '<div ref={videoSlotRef} className="cockpit-video-slot cockpit-video-slot--diagnosis" />',
         '<div ref={videoSlotRef} className={`cockpit-video-slot cockpit-video-slot--diagnosis ${stageFooter ? "has-stage-footer" : ""}`} />{stageFooter}',
+    )
+    insert(
+        diag,
+        '<div className="cockpit-diagnosis__action cockpit-glass-panel" aria-label="诊断任务">{active ? diagnosisSlot : null}</div>',
+        '<div className="cockpit-diagnosis__action cockpit-glass-panel" aria-label="诊断任务" data-lenis-prevent-wheel="" data-cockpit-wheel-trap="">{active ? diagnosisSlot : null}</div>',
+    )
+
+    # 6b. Bulletproof inner-panel wheel trap so scrolling inside 01/02/03 panels NEVER chains out and snaps to 03/04
+    scroll_hook = output / "src/cockpit/useCockpitScroll.ts"
+    insert(
+        scroll_hook,
+        "function excludedWheelTarget(event: WheelEvent, root: HTMLElement) {",
+        """function trapInnerPanelWheel(event: WheelEvent, root: HTMLElement) {
+  const target = event.target instanceof Element ? event.target : null;
+  const trap = target?.closest<HTMLElement>("[data-cockpit-wheel-trap]");
+  if (!trap || !root.contains(trap)) return false;
+  let node: HTMLElement | null = target instanceof HTMLElement ? target : target?.parentElement ?? null;
+  while (node && (node === trap || trap.contains(node))) {
+    const style = window.getComputedStyle(node);
+    const scrollableY = style.overflowY === "auto" || style.overflowY === "scroll";
+    const maxScroll = node.scrollHeight - node.clientHeight;
+    if (scrollableY && maxScroll > 1) {
+      const canScroll = event.deltaY > 0 ? node.scrollTop < maxScroll - 1 : node.scrollTop > 1;
+      if (canScroll) return true;
+    }
+    if (node === trap) break;
+    node = node.parentElement;
+  }
+  if (event.cancelable) event.preventDefault();
+  return true;
+}
+
+function excludedWheelTarget(event: WheelEvent, root: HTMLElement) {""",
+    )
+    insert(
+        scroll_hook,
+        """      if (
+        event.defaultPrevented || !event.cancelable || !vertical || modified ||
+        excludedWheelTarget(event, root) || ownsWheelGesture(event, root)
+      ) return;""",
+        """      if (event.defaultPrevented || !vertical || modified) return;
+      if (trapInnerPanelWheel(event, root)) return;
+      if (
+        !event.cancelable ||
+        excludedWheelTarget(event, root) || ownsWheelGesture(event, root)
+      ) return;""",
     )
 
     # 7. Extend ReportScreen with optional top actions, provenance slot, and evidence selection callback

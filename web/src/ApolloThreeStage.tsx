@@ -13,6 +13,7 @@ import {
   Crosshair,
   Eye,
   Layers,
+  Loader2,
   Navigation,
   Pin,
   PinOff,
@@ -661,6 +662,7 @@ export function PersistentApolloStage({
   const [webglError, setWebglError] = useState(false);
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
+  const [renderedSceneId, setRenderedSceneId] = useState<string>("");
 
   // Reparent the single persistent DOM host into the active screen's videoSlotRef!
   useLayoutEffect(() => {
@@ -850,6 +852,18 @@ export function PersistentApolloStage({
     rigRef.current.initializedScene = "";
     rigRef.current.panX = 0;
     rigRef.current.panZ = 0;
+    if (!env || env.scene_id !== sceneId) {
+      setRenderedSceneId("");
+      return;
+    }
+    let cancelled = false;
+    const raf1 = requestAnimationFrame(() => {
+      if (!cancelled) setRenderedSceneId(sceneId);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+    };
   }, [env, sceneId]);
 
   // Auto-frame helper ("聚焦目标" / anomaly focus)
@@ -1661,6 +1675,14 @@ export function PersistentApolloStage({
           </div>
         )}
 
+        {!webglError && (!env || env.scene_id !== sceneId || !frame || renderedSceneId !== sceneId) && (
+          <div className="apollo-3d-loading" role="status" aria-live="polite">
+            <Loader2 size={26} className="spin" aria-hidden="true" />
+            <strong>正在加载三维场景与道路数据…</strong>
+            <span>正在读取高精地图、自车轨迹与周边障碍物运动，请稍候</span>
+          </div>
+        )}
+
         {/* Projected 3D Interactive Callouts */}
         <div className="apollo-3d-labels">
           {labels.map((lbl) =>
@@ -1692,9 +1714,11 @@ export function PersistentApolloStage({
         <div className="apollo-3d-hud-top">
           <span className="apollo-3d-badge">
             <Compass size={12} aria-hidden="true" />
-            {env?.map.available
-              ? `高精地图 · ${env.map.label} (${env.map.lanes.length} 车道)`
-              : "局部三维尺度重建 · 10m 网格参照"}
+            {!env
+              ? "正在加载道路与高精地图数据…"
+              : env.map.available
+                ? `高精地图 · ${env.map.label} (${env.map.lanes.length} 车道)`
+                : "无高精地图 · 局部 10 米网格视图"}
           </span>
 
           {!compact && (

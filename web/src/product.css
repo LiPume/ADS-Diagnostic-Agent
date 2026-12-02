@@ -2165,15 +2165,82 @@
 
 /* Spacious, unclipped 2-zone right column on 03 智能体诊断 */
 .cockpit-experience[data-active-screen="diagnosis"] .cockpit-diagnosis__evidence {
-  grid-template-rows: minmax(195px, 0.36fr) minmax(0, 0.64fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 .cockpit-experience[data-active-screen="diagnosis"] .cockpit-diagnosis__evidence .cockpit-evidence-panel:nth-of-type(2) {
   display: none;
 }
-.cockpit-experience .cockpit-diagnosis__action {
+.cockpit-experience .cockpit-diagnosis__action,
+.cockpit-experience .cockpit-monitor,
+.cockpit-experience .cockpit-monitor__history,
+.cockpit-experience .apollo-module-body,
+.cockpit-experience .dg-diag-console,
+.cockpit-experience .scene-rail__list {
   min-height: 0;
+  overscroll-behavior: contain;
+}
+.cockpit-experience .cockpit-monitor__history {
+  flex: 1 1 auto;
+}
+.cockpit-experience .cockpit-diagnosis__action {
   overflow-y: auto;
   scrollbar-width: thin;
+}
+
+/* Loading indicator overlay on Three.js 3D viewport while road/map/frame data loads */
+.apollo-3d-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  background: rgba(7, 20, 23, 0.78);
+  backdrop-filter: blur(4px);
+  color: #e4f7f4;
+  text-align: center;
+  pointer-events: none;
+}
+.apollo-3d-loading strong {
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+}
+.apollo-3d-loading span {
+  font-size: 13px;
+  color: #a7d4ce;
+}
+
+/* Single-line crisp Chinese node headers in 03 Module Data Flow */
+.cockpit-experience .ev-chain__node-top {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.cockpit-experience .ev-chain__node-top strong {
+  white-space: nowrap;
+  font-size: 14px;
+}
+.cockpit-experience .ev-chain__badge {
+  white-space: nowrap;
+  flex: none;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.cockpit-experience .ev-chain__node-main {
+  gap: 5px;
+  padding: 9px 10px;
+}
+.cockpit-experience .ev-chain__summary {
+  font-size: 13px;
+  line-height: 1.4;
+  color: #2f5148;
+}
+.cockpit-experience .ev-chain__edge span {
+  white-space: nowrap;
+  font-size: 12px;
 }
 
 /* Optional Map + Ego Geometry Popover inside 02 Module Panel */

@@ -197,6 +197,51 @@ def make_report(scene: dict, analysis: dict, start: float, end: float, target: i
     )
 
 
+MODULE_ZH = {
+    "Prediction": "预测模块",
+    "Planning": "规划模块",
+    "Control": "控制模块",
+    "Perception": "感知模块",
+    "Localization": "定位模块",
+    "STL": "安全规约",
+}
+
+
+def _humanize_event(item: dict[str, Any]) -> dict[str, Any]:
+    """Ensure every grounded evidence item has plain, timestamp-rich Chinese wording without raw enum jargon."""
+    out = dict(item)
+    title = str(out.get("title") or "")
+    detail = str(out.get("detail") or "")
+    t_s = float(out.get("t_s") or 0.0)
+    oid = out.get("target_id")
+    t_label = f"目标 {oid}" if oid is not None else "目标车辆"
+
+    if title == "本条规划未再发布此前的 STOP":
+        out["title"] = "提前取消了先前的停车避让决策"
+        out["detail"] = f"在 {t_s:.2f} 秒，规划模块取消了此前对{t_label}下达的停车避让决策，车辆继续向前行驶。"
+    elif title == "输入引用证据不足":
+        out["title"] = "未匹配到对应的上游指令"
+        out["detail"] = f"在 {t_s:.2f} 秒，下游模块未能唯一关联到上游发布的指令报文（属于数据同步缺口，本身不直接代表故障）。"
+    elif title == "规划报文含异常状态":
+        out["title"] = "规划器回报运行异常"
+        if "PLANNING_ERROR" in detail:
+            out["detail"] = f"在 {t_s:.2f} 秒，规划器报错，未能正常完成路径规划。"
+    elif title == "规划输出空轨迹":
+        out["title"] = "规划未能生成可行行驶路线"
+        out["detail"] = f"在 {t_s:.2f} 秒，规划模块输出了空路径（0 个有效轨迹点），下游无法正常沿轨迹行驶。"
+    elif title == "控制报告无轨迹点" or title == "控制报告缺少规划轨迹输入":
+        out["title"] = "控制模块未收到可用的规划路线"
+        out["detail"] = (
+            detail.replace("no trajectory point", "缺少规划轨迹点")
+            .replace("Control ", "控制模块 ")
+        )
+    elif title.startswith("预测存在轨迹但优先级被标为"):
+        out["title"] = "预测轨迹被误标为忽略，可能导致下游无视该目标"
+    elif "E-Stop" in title:
+        out["title"] = "规划模块触发紧急制动"
+    return out
+
+
 def build_grounded_evidence(
     analysis: dict[str, Any],
     stl_result: dict[str, Any],
@@ -212,14 +257,15 @@ def build_grounded_evidence(
         t_s = viol.get("first_violation_t_s")
         if t_s is None or not (start - 1e-6 <= float(t_s) <= end + 1e-6):
             continue
+        zh_title = viol.get("title") or "安全间距"
         raw_items.append(
             {
                 "t_s": float(t_s),
                 "module": "STL",
                 "source": "live_stl_violation",
                 "skill": "hint-stl-monitor",
-                "title": f"规约违反：{viol['name']}（{viol.get('title', '')}）",
-                "detail": f"实时 STL 监测在 {float(t_s):.2f}s 首次检出违反 {viol['name']}，最小鲁棒度 {viol.get('robustness')}。",
+                "title": f"突破「{zh_title}」安全边界",
+                "detail": f"在 {float(t_s):.2f} 秒首次检测到违反「{zh_title}」安全规约（安全余量 {viol.get('robustness')}）。",
                 "target_id": None,
                 "seq": None,
                 "record_ns": viol.get("first_violation_ns"),
@@ -232,17 +278,19 @@ def build_grounded_evidence(
         if t_s is None or not (start - 1e-6 <= float(t_s) <= end + 1e-6):
             continue
         raw_items.append(
-            {
-                "t_s": float(t_s),
-                "module": f["module"],
-                "source": f["source"],
-                "skill": f.get("skill"),
-                "title": f["title"],
-                "detail": f["detail"],
-                "target_id": f.get("target_id"),
-                "seq": f.get("seq"),
-                "record_ns": f.get("record_ns"),
-            }
+            _humanize_event(
+                {
+                    "t_s": float(t_s),
+                    "module": f["module"],
+                    "source": f["source"],
+                    "skill": f.get("skill"),
+                    "title": f["title"],
+                    "detail": f["detail"],
+                    "target_id": f.get("target_id"),
+                    "seq": f.get("seq"),
+                    "record_ns": f.get("record_ns"),
+                }
+            )
         )
 
     # 3. Non-archived contextual events from window analysis (skip frozen archived_stl!)
@@ -253,11 +301,13 @@ def build_grounded_evidence(
         if t_s is None or not (start - 1e-6 <= float(t_s) <= end + 1e-6):
             continue
         raw_items.append(
-            {
-                k: row[k]
-                for k in ("t_s", "module", "title", "detail", "source", "target_id", "seq", "record_ns")
-                if k in row
-            }
+            _humanize_event(
+                {
+                    k: row[k]
+                    for k in ("t_s", "module", "title", "detail", "source", "target_id", "seq", "record_ns")
+                    if k in row
+                }
+            )
         )
 
     # Deduplicate by (source, module, target_id) preferring the highest-detail / earliest skill entry
@@ -350,17 +400,17 @@ def make_hint_report(
         engine = "hint-agent-v2"
     else:
         if ordered_modules:
-            primary = ordered_modules[0]
-            others = ordered_modules[1:]
-            suffix = f"（次要关联：{', '.join(others)}）" if others else ""
-            conclusion = f"离线 HINT 技能核验建议优先排查 {primary} 模块{suffix}，共检出 {len(evidence)} 条可回放证据。"
+            primary = MODULE_ZH.get(ordered_modules[0], ordered_modules[0])
+            others = [MODULE_ZH.get(m, m) for m in ordered_modules[1:]]
+            suffix = f"（关联排查：{'、'.join(others)}）" if others else ""
+            conclusion = f"离线规约与模块核验建议优先排查{primary}{suffix}，共检出 {len(evidence)} 条可回放日志证据。"
             conclusion_status = "CANDIDATES"
         elif stl_result.get("violations"):
-            vnames = "、".join(v["name"] for v in stl_result["violations"][:3])
-            conclusion = f"实时 STL 检出规约违反（{vnames}），但模块阈值未锁定单一根因，建议启用智能体模式深入排查。"
+            vnames = "、".join(v.get("title") or v["name"] for v in stl_result["violations"][:3])
+            conclusion = f"安全规约监测检出违规（{vnames}），但离线阈值未能锁定单一根因模块，建议启用智能体模式深入排查。"
             conclusion_status = "INSUFFICIENT_EVIDENCE"
         else:
-            conclusion = "所选窗口内证据不足或未检出显著模块故障，无法定位确定性根因。"
+            conclusion = "所选时间区间内未检出显著模块故障或证据不足，暂无确定性根因结论。"
             conclusion_status = "INSUFFICIENT_EVIDENCE"
         recommendations = [FOLLOWUP[m] for m in ordered_modules if m in FOLLOWUP] or [
             "检查缺失话题或切换至智能体诊断模式进行跨模块交互核验。"

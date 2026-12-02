@@ -429,16 +429,18 @@ def analyze_window(db, info, start_s, end_s, target, ego_geometry=None):
                              f"目标 {oid} 在 {h} s 时的最佳候选中心误差 {error:.2f} m，比较同 ID 后续感知。",
                              oid,msg["prediction"],error)
         if ctrl and "no trajectory" in (ctrl.get("status_message") or "").lower():
-            evidence("missing_input","Control","控制报告无轨迹点",
-                     f"{ctrl['status_message']}；油门 {ctrl['throttle']}%，制动 {ctrl['brake']}%。",None,ctrl)
+            evidence("missing_input","Control","控制模块未收到规划路线",
+                     f"控制模块提示缺少规划轨迹点；油门 {ctrl['throttle']}%，制动 {ctrl['brake']}%。",None,ctrl)
         if plan.get("status") not in (None,"OK"):
-            evidence("planning_status","Planning","规划报文含异常状态",
-                     f"{plan['status']} {plan.get('status_message') or ''}",None,plan)
+            evidence("planning_status","Planning","规划器回报运行异常",
+                     f"规划模块报错，未能正常输出可行路径。",None,plan)
         for receipt in frame["receipts"]:
             consumer = frame["consumed_planning"] if receipt["to"] == "planning" else ctrl
             if receipt["status"] in ("missing_header","unmatched","ambiguous") and consumer:
+                from_zh = {"prediction": "预测模块", "planning": "规划模块"}.get(receipt["from"], receipt["from"])
+                to_zh = {"planning": "规划模块", "control": "控制模块"}.get(receipt["to"], receipt["to"])
                 evidence("receipt_unmatched","Planning" if receipt["to"]=="planning" else "Control",
-                         "输入引用证据不足",f"{receipt['from']} → {receipt['to']}，状态 {receipt['status']}；现有记录无法唯一解析该输入。",
+                         "未匹配到对应的上游指令",f"{from_zh}至{to_zh}在此时刻未能唯一关联到上游指令。",
                          None,consumer)
         if point.get("v") is not None and ctrl.get("speed_ref") is not None:
             err = abs(point["v"]-ctrl["speed_ref"])

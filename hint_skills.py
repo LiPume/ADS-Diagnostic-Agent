@@ -351,8 +351,8 @@ def skill_prediction_fidelity(
                             "source": "prediction_static_motion",
                             "module": "Prediction",
                             "skill": "prediction-fidelity",
-                            "title": "运动目标被标记为静态",
-                            "detail": f"目标 #{oid} 实测车速 {score:.2f} m/s（窗口最大位移 {kin.get('max_displacement_m', 0.0):.1f} m），但预测消息 #{seq} 标为 is_static=true，候选轨迹 {len(modes)} 条。",
+                            "title": "运动目标被误判为静止",
+                            "detail": f"目标 #{oid} 实测车速 {score:.2f} m/s（窗口内最大移动 {kin.get('max_displacement_m', 0.0):.1f} 米），但预测模块将其标为静止目标，仅给出 {len(modes)} 条候选轨迹。",
                             "target_id": oid,
                             "t_s": round(t_s, 6),
                             "seq": seq,
@@ -370,8 +370,8 @@ def skill_prediction_fidelity(
                             "source": "prediction_moving_empty",
                             "module": "Prediction",
                             "skill": "prediction-fidelity",
-                            "title": "动态目标缺失预测轨迹",
-                            "detail": f"动态目标 #{oid} 车速 {score:.2f} m/s，但预测消息 #{seq} 输出 0 条候选轨迹。",
+                            "title": "运动目标缺失预测轨迹",
+                            "detail": f"运动目标 #{oid} 实测车速 {score:.2f} m/s，但预测模块未给出任何候选轨迹。",
                             "target_id": oid,
                             "t_s": round(t_s, 6),
                             "seq": seq,
@@ -388,8 +388,8 @@ def skill_prediction_fidelity(
                             "source": "prediction_probability",
                             "module": "Prediction",
                             "skill": "prediction-fidelity",
-                            "title": "预测候选概率异常",
-                            "detail": f"目标 #{oid} 在预测 #{seq} 中候选概率和为 {sum(probs):.2f}。",
+                            "title": "预测候选概率分布异常",
+                            "detail": f"目标 #{oid} 在该时刻的预测候选轨迹概率之和达 {sum(probs):.2f}（超出合理区间）。",
                             "target_id": oid,
                             "t_s": round(t_s, 6),
                             "seq": seq,
@@ -412,7 +412,7 @@ def skill_prediction_fidelity(
                                 "module": "Prediction",
                                 "skill": "prediction-fidelity",
                                 "title": "预测中心与后续观测偏离",
-                                "detail": f"目标 #{oid} 在 +{int(horizon)} s 时的最佳候选中心误差 {min_err:.2f} m（预测 #{seq}，对照同 ID 后续感知）。",
+                                "detail": f"对目标 #{oid} 未来 {int(horizon)} 秒的位置预测与后续真实感知偏差达 {min_err:.2f} 米。",
                                 "target_id": oid,
                                 "t_s": round(t_s, 6),
                                 "seq": seq,
@@ -511,8 +511,8 @@ def skill_prediction_output_integrity(
                     "source": "prediction_status",
                     "module": "Prediction",
                     "skill": "prediction-output-integrity",
-                    "title": "预测模块返回异常状态码",
-                    "detail": f"Prediction #{seq} 报告 status={h_stat}，perception_error_code={p_err}。",
+                    "title": "预测模块回报运行异常",
+                    "detail": f"该帧预测模块上报异常状态（模块状态 {h_stat}，上游感知状态 {p_err}）。",
                     "target_id": None,
                     "t_s": round(t_s, 6),
                     "seq": seq,
@@ -552,8 +552,8 @@ def skill_prediction_output_integrity(
                 "source": "prediction_output_integrity",
                 "module": "Prediction",
                 "skill": "prediction-output-integrity",
-                "title": "预测存在轨迹但优先级被标为 IGNORE",
-                "detail": f"目标 #{oid} 在预测 #{rec['first_seq']} 等 {rec['count']} 帧中输出 {rec['traj_count']} 条轨迹，但 priority=IGNORE，可导致下游规划屏蔽该目标。",
+                "title": "预测轨迹被标为可忽略优先级",
+                "detail": f"目标 #{oid} 在 {rec['count']} 帧中给出了 {rec['traj_count']} 条预测轨迹，但同时被标为“可忽略”，易导致下游规划屏蔽该目标。",
                 "target_id": oid,
                 "t_s": rec["first_t_s"],
                 "seq": rec["first_seq"],
@@ -563,13 +563,13 @@ def skill_prediction_output_integrity(
 
     if findings:
         status = "anomalous"
-        summary = f"检出 {len(findings)} 项预测输出语义完整性异常。"
+        summary = f"检出 {len(findings)} 项预测输出完整性异常。"
     elif not priority_present:
         status = "passed"
-        summary = "预测消息状态正常（该日志未携带或未触发 priority=IGNORE 冲突）。"
+        summary = "预测消息状态正常（未发现目标优先级屏蔽冲突）。"
     else:
         status = "passed"
-        summary = "预测消息优先级与轨迹封装一致，未见 priority=IGNORE 语义污染。"
+        summary = "预测目标优先级与轨迹内容一致，未发现误标为“可忽略”的冲突。"
 
     return {
         "skill": "prediction-output-integrity",
@@ -685,8 +685,8 @@ def skill_prediction_timeliness(
                     "source": "prediction_timeliness",
                     "module": "Prediction",
                     "skill": "prediction-timeliness",
-                    "title": "违规前未及时输出动态目标预测预警",
-                    "detail": f"动态目标 #{oid} 在规约违反（{t_viol:.2f}s）前 5s 内始终缺少非静态预测轨迹，无法为下游规划提供提前量。",
+                    "title": "违规前未及时输出运动目标预测预警",
+                    "detail": f"运动目标 #{oid} 在安全违规（{t_viol:.2f} 秒）前 5 秒内始终缺少有效运动轨迹预测，无法为下游规划提供反应提前量。",
                     "target_id": oid,
                     "t_s": round(t_viol, 6),
                     "seq": None,
@@ -704,7 +704,7 @@ def skill_prediction_timeliness(
                         "module": "Prediction",
                         "skill": "prediction-timeliness",
                         "title": "预测预警提前量不足",
-                        "detail": f"动态目标 #{oid} 首次非静态预测出现在 {t_alert:.2f}s（#{seq}），距规约违反（{t_viol:.2f}s）仅提前 {delta:.2f}s（<0.8s 反应余量）。",
+                        "detail": f"运动目标 #{oid} 首次在 {t_alert:.2f} 秒给出运动预测，距离安全违规（{t_viol:.2f} 秒）仅提前 {delta:.2f} 秒（不足 0.8 秒反应余量）。",
                         "target_id": oid,
                         "t_s": round(t_alert, 6),
                         "seq": seq,
@@ -790,8 +790,8 @@ def skill_planning_feasibility(
                     "source": "planning_status",
                     "module": "Planning",
                     "skill": "planning-feasibility",
-                    "title": "规划报文含异常状态",
-                    "detail": f"Planning #{seq} 状态 {d.get('status')}：{d.get('status_message') or '无附注'}。",
+                    "title": "规划器回报运行异常",
+                    "detail": f"规划模块在该帧回报异常状态（{d.get('status_message') or '求解失败或状态异常'}）。",
                     "target_id": None,
                     "t_s": round(t_s, 6),
                     "seq": seq,
@@ -806,8 +806,8 @@ def skill_planning_feasibility(
                     "source": "planning_estop",
                     "module": "Planning",
                     "skill": "planning-feasibility",
-                    "title": "规划触发紧急制动 (E-Stop)",
-                    "detail": f"Planning #{seq} 触发 E-Stop，原因：{d.get('estop_reason') or '未标注'}。",
+                    "title": "规划触发紧急制动",
+                    "detail": f"规划模块触发紧急制动指令，触发原因：{d.get('estop_reason') or '未注明具体原因'}。",
                     "target_id": None,
                     "t_s": round(t_s, 6),
                     "seq": seq,
@@ -823,7 +823,7 @@ def skill_planning_feasibility(
                     "module": "Planning",
                     "skill": "planning-feasibility",
                     "title": "规划输出空轨迹",
-                    "detail": f"Planning #{seq} 输出 0 个轨迹点（状态 {d.get('status') or '未知'}）。",
+                    "detail": "规划模块在该帧未能生成有效行驶路径（轨迹点数为 0）。",
                     "target_id": None,
                     "t_s": round(t_s, 6),
                     "seq": seq,
@@ -840,7 +840,7 @@ def skill_planning_feasibility(
                     "module": "Planning",
                     "skill": "planning-feasibility",
                     "title": "规划轨迹加速度超出常规范围",
-                    "detail": f"Planning #{seq} 轨迹加速度范围 [{min(accels):.2f}, {max(accels):.2f}] m/s²。",
+                    "detail": f"该帧规划轨迹的加速度区间为 [{min(accels):.2f}, {max(accels):.2f}] m/s²，超出舒适与安全阈值。",
                     "target_id": None,
                     "t_s": round(t_s, 6),
                     "seq": seq,
@@ -856,8 +856,8 @@ def skill_planning_feasibility(
                     "source": "planning_time_order",
                     "module": "Planning",
                     "skill": "planning-feasibility",
-                    "title": "规划轨迹相对时间逆序",
-                    "detail": f"Planning #{seq} 末点相对时间 {dts[-1]:.2f}s 小于首点 {dts[0]:.2f}s。",
+                    "title": "规划轨迹时间序列倒挂",
+                    "detail": f"该帧规划轨迹末点相对时间 {dts[-1]:.2f} 秒早于起点 {dts[0]:.2f} 秒。",
                     "target_id": None,
                     "t_s": round(t_s, 6),
                     "seq": seq,
@@ -892,8 +892,8 @@ def skill_planning_feasibility(
                     "source": "planning_stop_near_violation",
                     "module": "Planning",
                     "skill": "planning-feasibility",
-                    "title": "违规锚点附近规划持续发出低速/驻停指令",
-                    "detail": f"在规约 {interval['specification']} 首次违反时刻（{anchor_s:.2f}s），Planning #{anchor.get('plan_seq')} 目标速度仅 {pv:.2f} m/s（≤{cfg['low_speed_gate_mps']} m/s），决策停滞源自规划意图。",
+                    "title": "违规锚点附近规划持续发出低速停车指令",
+                    "detail": f"在 {anchor_s:.2f} 秒首次触发安全违规附近，规划模块给出的目标车速仅 {pv:.2f} m/s（不高于 {cfg['low_speed_gate_mps']} m/s），说明停滞源于规划决策。",
                     "target_id": None,
                     "t_s": round(anchor_s, 6),
                     "seq": anchor.get("plan_seq"),
@@ -905,7 +905,7 @@ def skill_planning_feasibility(
     summary = (
         f"检出 {len(findings)} 项规划可行性或决策质量异常。"
         if findings
-        else f"规划状态、轨迹点与加速度包络正常（窗口内监测 {len(plan_rows)} 条规划，STOP 切换 {stop_retraction_count} 次）。"
+        else f"规划状态、轨迹点与加速度包络正常（窗口内共检查 {len(plan_rows)} 帧规划，停车决策切换 {stop_retraction_count} 次）。"
     )
     return {
         "skill": "planning-feasibility",
@@ -1001,8 +1001,8 @@ def skill_control_compliance(
                     "source": "missing_input",
                     "module": "Control",
                     "skill": "control-compliance",
-                    "title": "控制报告缺少规划轨迹输入",
-                    "detail": f"Control #{seq} 报告「{msg_txt}」；油门 {ctrl.get('throttle')}%，制动 {ctrl.get('brake')}%。",
+                    "title": "控制模块未收到规划路线",
+                    "detail": f"控制模块上报缺少规划轨迹输入；当前油门 {ctrl.get('throttle')}%、制动 {ctrl.get('brake')}%。",
                     "target_id": None,
                     "t_s": round(float(c_ts), 6),
                     "seq": seq,
@@ -1025,8 +1025,8 @@ def skill_control_compliance(
                     "source": "control_actuation",
                     "module": "Control",
                     "skill": "control-compliance",
-                    "title": "控制油门/制动指令冲突或越界",
-                    "detail": f"Control #{seq} 油门 {thr}%、制动 {brk}%、转向 {steer}%。",
+                    "title": "控制油门与制动指令冲突或越界",
+                    "detail": f"控制模块同时输出异常踏板或转向指令：油门 {thr}%、制动 {brk}%、转向 {steer}%。",
                     "target_id": None,
                     "t_s": round(float(c_ts), 6),
                     "seq": seq,
@@ -1047,8 +1047,8 @@ def skill_control_compliance(
                             "source": "control_tracking",
                             "module": "Control",
                             "skill": "control-compliance",
-                            "title": "所用规划点与控制参考速度存在差异",
-                            "detail": f"控制 #{seq} 的参考速度 {ctrl['speed_ref']:.2f} m/s，匹配规划 #{cp_seq} 同坐标点 {pt['v']:.2f} m/s（差值 {diff:.2f} m/s）。",
+                            "title": "控制参考车速与规划目标存在偏差",
+                            "detail": f"控制模块执行的参考车速为 {ctrl['speed_ref']:.2f} m/s，而对应规划路径点的目标车速为 {pt['v']:.2f} m/s（相差 {diff:.2f} m/s）。",
                             "target_id": None,
                             "t_s": round(float(c_ts), 6),
                             "seq": seq,
@@ -1069,7 +1069,7 @@ def skill_control_compliance(
                         "module": "Control",
                         "skill": "control-compliance",
                         "title": "横向控制跟踪误差超限",
-                        "detail": f"Control #{seq} 横向误差达 {float(lat_e):.2f} m（阈值 {cfg['control_lateral_error_m']} m）。",
+                        "detail": f"控制模块横向偏离目标路径 {float(lat_e):.2f} 米（超过 {cfg['control_lateral_error_m']} 米阈值）。",
                         "target_id": None,
                         "t_s": round(float(c_ts), 6),
                         "seq": seq,
@@ -1203,8 +1203,9 @@ def skill_attribution_gating(
     violations = (stl_result or {}).get("violations") or []
     if ranked_modules:
         top = ranked_modules[0]
+        mod_zh = {"Prediction": "预测模块", "Planning": "规划模块", "Control": "控制模块"}.get(top["module"], top["module"])
         status = "anomalous"
-        summary = f"经 6 项 HINT 诊断门控综合判定，优先排查 {top['module']}（检出 {top['finding_count']} 项直接异常证据）。"
+        summary = f"经 6 项交叉诊断检查综合判定，建议优先排查{mod_zh}（共检出 {top['finding_count']} 项直接异常证据）。"
         hint = top["module"]
     elif violations:
         status = "passed"

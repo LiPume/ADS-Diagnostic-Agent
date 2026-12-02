@@ -201,11 +201,11 @@ export function UnifiedTimeline({
           <div className="unified-timeline__filters" role="group" aria-label="时间轴事件类型筛选">
             {(
               [
-                ["all", "全部事件"],
-                ["Prediction", "Prediction"],
-                ["Planning", "Planning"],
-                ["Control", "Control"],
-                ["STL", "STL 规约"],
+                ["all", "全部"],
+                ["Prediction", "预测"],
+                ["Planning", "规划"],
+                ["Control", "控制"],
+                ["STL", "安全规约"],
               ] as const
             ).map(([key, label]) => (
               <button
