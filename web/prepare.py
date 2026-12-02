@@ -68,7 +68,22 @@ def prepare(upstream: Path, output: Path) -> None:
     ):
         insert(app, target, "export " + target)
 
-    # 3. Extend SceneManifestEntry and sceneDisplayName for unified 22-scene catalog (preserving scene-labels.test.ts)
+    # 2b. Allow ProductRoot to customize the hero CTA label ("进入工作台") while keeping upstream App.test.ts defaults intact!
+    insert(
+        app,
+        "  restoreScrollTop?: number | null;\n};",
+        "  restoreScrollTop?: number | null;\n  ctaLabel?: string;\n};",
+    )
+    insert(
+        app,
+        "  restoreScrollTop = null,\n}: ProjectSiteProps)",
+        '  restoreScrollTop = null,\n  ctaLabel = "进入效果展示",\n}: ProjectSiteProps)',
+    )
+    insert(
+        app,
+        '<button className="primary-cta" type="button" onClick={onOpenDemo}>进入效果展示 <ArrowDownRight size={18} /></button>',
+        '<button className="primary-cta" type="button" onClick={onOpenDemo}>{ctaLabel} <ArrowDownRight size={18} /></button>',
+    )
     insert(
         output / "src/cockpit/types.ts",
         "  riskEventsFile?: string;\n};",

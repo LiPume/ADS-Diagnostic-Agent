@@ -375,7 +375,7 @@ def build_manual() -> DocxBuilder:
         ["核心子系统", "主要技术组件", "核心功能与产品价值"],
         [
             ["01 场景管理与日志导入", "apollo_decode.py、apollo_store.py、SceneEntryScreen", "支持流式上传并异步解码任意未知 Apollo .record 日志，提供用户导入/仿真示例/真实道路分类筛选、场景预览与诊断计数。"],
-            ["02 三维分析与证据工作台", "ApolloThreeStage.tsx、apollo_environment.py、apollo_views.py、EvidenceChainGraph.tsx", "基于持久化 Three.js 引擎动态重建高精地图与 60fps 车辆运动，支持四类语义轨迹、预测版本固定对比、车身净空卡尺与完整 Protobuf 输入头消费链核实。"],
+            ["02 三维分析与证据工作台", "ApolloThreeStage.tsx、apollo_environment.py、apollo_views.py、EvidenceChainGraph.tsx", "基于持久化 Three.js 引擎动态重建高精地图与 60fps 车辆运动，支持四类语义轨迹、预测版本固定对比、两车安全车距标尺与完整跨模块消费链核实。"],
             ["03 HINT 故障诊断引擎", "hint_stl.py、hint_skills.py、hint_agent.py、server/diagnosis.py", "实时定量 STL 安全规约监测（8 项规则）+ 6 项可执行 HINT 诊断技能 + 多轮工具调用大模型智能体，支持离线与智能体严格分流。"],
             ["04 结论优先诊断报告与档案", "reportAdapter.ts、ApolloCockpitPanels.tsx、server/history.py", "首屏直观呈现疑似根因、置信度、STL 状态与可回放证据，折叠收纳技术明细，支持点击证据一键跳回三维现场与 JSON 导出。"],
             ["可视化模型 API 配置中心", "server/model_config.py、ModelSettingsModal.tsx", "图形界面自主配置任意 OpenAI 兼容 API（多配置 CRUD、真实连接测试、macOS 钥匙串/0600 凭据存储与真实 Token 用量台账）。"],
@@ -490,7 +490,7 @@ def build_manual() -> DocxBuilder:
     doc.p(
         "在右侧中部「模块证据分析」面板中，通过单行页签「预测」「规划」「控制」「证据链」快速切换核查维度。以 Scene 03 目标 #428 为例，"
         "点击「固定当前预测版本」并设定提前量 +3.0s，三维画面将在同一未来时刻同步绘出预测线框车、事后实测线框车与红色偏差连接带"
-        "（+3.0s 误差 46.38 m），下方「时序曲线」面板同步支持预测误差、净空、车速与二维车身净空卡尺联动查看，对空值严格断线不补零。"
+        "（+3.0s 误差 46.38 m），下方「时序曲线」面板同步支持预测误差、车距、车速与二维车距图联动查看，对空值严格断线不补零。"
     )
     doc.figure(
         ASSETS / "apollo-workspace.png",
@@ -584,7 +584,7 @@ def build_manual() -> DocxBuilder:
             ["上传非 Cyber RT 或损坏文件", "导入接口在校验文件头阶段同步拦截并返回 HTTP 422「无法识别 Record 文件头」，不污染场景库。"],
             ["API Key 无效或权限不足", "测试连接与智能体诊断均准确分类为 auth_error，提示「API Key 无效或未授权，请在模型配置中核对密钥」。"],
             ["模型名称不存在或账户余额不足", "分类为 model_not_found / quota_exceeded 并明确展示具体中文提示；智能体任务诚实标记失败且绝不伪装规则输出。"],
-            ["外部日志缺少高精地图 / 外形 / 信号灯", "自动降级为 10m 尺度三维网格；净空与地图/红绿灯类 STL 规约显式标注「不可计算」或「不适用」，其余模块诊断正常完成。"],
+            ["外部日志缺少高精地图 / 外形 / 信号灯", "自动降级为 10m 尺度三维网格；车距与地图/红绿灯类安全规约显式标注「暂不可算」或「不适用」，其余模块诊断正常完成。"],
             ["模型返回非法 JSON 或虚构证据 ID", "后端 Pydantic 结构校验与证据白名单校验立即拒收该结果，报错退出，保证所有诊断结论 100% 锚定真实日志证据。"],
         ],
         col_widths=(3000, 6200),

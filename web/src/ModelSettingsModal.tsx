@@ -695,7 +695,7 @@ export function ModelSettingsModal({
             </section>
 
             <section className="dg-system-group">
-              <h3>外部导入日志默认自车外形（可选，用于计算车身净空）</h3>
+              <h3>外部导入日志默认自车外形（可选，用于计算两车车距）</h3>
               <div className="dg-field-row dg-field-row--3">
                 <label className="dg-field">
                   <span>车长（m）</span>

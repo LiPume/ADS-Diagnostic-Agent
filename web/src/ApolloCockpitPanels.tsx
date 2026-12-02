@@ -117,8 +117,8 @@ const CHART_SERIES: Record<Exclude<ApolloChartTab, "caliper">, { unit: string; s
   clearance: {
     unit: "m",
     series: [
-      { key: "clearance_m", name: "实测净空", color: "#4ade80" },
-      { key: "plan_clearance_m", name: "规划净空", color: "#60a5fa", dashed: true },
+      { key: "clearance_m", name: "两车实测车距", color: "#34d399" },
+      { key: "plan_clearance_m", name: "规划预期车距", color: "#60a5fa", dashed: true },
       { key: "predicted_clearance_m", name: "规划对预测", color: "#facc15", dashed: true },
     ],
   },
@@ -149,6 +149,7 @@ const STL_STATUS_LABELS: Record<string, { text: string; tone: "err" | "ok" | "mu
 export function ApolloModuleEvidencePanel({
   scene,
   frame,
+  frameLoading = false,
   analysis,
   selectedTargetId,
   onSelectTarget,
@@ -166,6 +167,7 @@ export function ApolloModuleEvidencePanel({
 }: {
   scene?: Scene;
   frame?: Frame;
+  frameLoading?: boolean;
   analysis?: Analysis;
   selectedTargetId: N;
   onSelectTarget: (id: N) => void;
@@ -252,7 +254,7 @@ export function ApolloModuleEvidencePanel({
           rear_axle_offset_m: Number(egoOff),
         }),
       });
-      setAssetMsg({ tone: "ok", text: "自车尺寸已更新，净空计算已激活" });
+      setAssetMsg({ tone: "ok", text: "自车尺寸已更新，两车车距计算已激活" });
       onSceneAssetsUpdated?.();
     } catch (err) {
       setAssetMsg({ tone: "err", text: err instanceof Error ? err.message : String(err) });
@@ -382,15 +384,26 @@ export function ApolloModuleEvidencePanel({
       <div className="apollo-module-body" data-lenis-prevent-wheel="">
         {moduleTab === "prediction" && (
           <div className="apollo-mod-pane">
+            {frameLoading && !frame ? (
+              <p className="apollo-pane-note">正在加载当前时刻的预测模块数据，请稍候…</p>
+            ) : null}
             <div className="apollo-kv-grid">
               <div>
                 <span>目标实测车速</span>
-                <strong>{fmt(activeObj?.speed_mps)} m/s</strong>
+                <strong>
+                  {(() => {
+                    const spd =
+                      activeObj?.speed_mps ??
+                      (activePred && "speed_mps" in activePred ? activePred.speed_mps : null);
+                    return spd != null ? `${fmt(spd)} m/s` : frameLoading ? "加载中…" : "— m/s";
+                  })()}
+                </strong>
               </div>
               <div>
                 <span>预测运动状态</span>
                 <strong>
                   {(() => {
+                    if (frameLoading && !frame) return "加载中…";
                     const st = activePred
                       ? "isStatic" in activePred
                         ? activePred.isStatic
@@ -411,7 +424,9 @@ export function ApolloModuleEvidencePanel({
                 <strong className={forecastEval.errorM && forecastEval.errorM >= 3 ? "is-alert" : ""}>
                   {forecastEval.computable && forecastEval.errorM != null
                     ? `${forecastEval.errorM.toFixed(2)} m`
-                    : "不可计算"}
+                    : frameLoading && !frame
+                      ? "加载中…"
+                      : "不可计算"}
                 </strong>
               </div>
             </div>
@@ -459,7 +474,13 @@ export function ApolloModuleEvidencePanel({
               </div>
             ) : (
               <p className="apollo-pane-note">
-                {focusedTarget == null ? "当前场景暂无感知/预测目标。" : `目标 ${focusedTarget} 在当前时刻无预测轨迹。`}
+                {frameLoading && !frame
+                  ? "正在读取该场景的模块预测数据…"
+                  : focusedTarget == null
+                    ? "当前场景暂无感知/预测目标。"
+                    : activeObj && (activeObj.speed_mps ?? 0) < 0.2
+                      ? `目标 ${focusedTarget} 当前处于静止状态，预测模块未发布运动轨迹。`
+                      : `目标 ${focusedTarget} 在当前时刻暂未输出预测轨迹。`}
               </p>
             )}
           </div>
@@ -479,7 +500,7 @@ export function ApolloModuleEvidencePanel({
                 <strong>{fmt(frame?.planning?.points[0]?.v)} m/s</strong>
               </div>
               <div>
-                <span>实测车身净空</span>
+                <span>两车实测车距</span>
                 <strong
                   className={
                     targetCg?.computable && targetCg.actual_m != null && targetCg.actual_m < 0.5
@@ -491,7 +512,7 @@ export function ApolloModuleEvidencePanel({
                 </strong>
               </div>
               <div>
-                <span>规划同刻净空</span>
+                <span>规划预期车距</span>
                 <strong>
                   {targetCg?.computable ? `${fmt(targetCg.planned_m, 2)} m` : "需自车尺寸"}
                 </strong>
@@ -583,9 +604,9 @@ export function ApolloChartAndCaliperPanel({
           {(
             [
               ["pred_error", "预测误差"],
-              ["clearance", "净空"],
+              ["clearance", "车距"],
               ["speed", "车速"],
-              ["caliper", "卡尺"],
+              ["caliper", "车距图"],
             ] as const
           ).map(([id, label]) => (
             <button

@@ -119,8 +119,10 @@ export function UnifiedTimeline({
           <SkipForward size={12} />
         </button>
 
-        <span className="unified-timeline__clock">
-          <strong>{fmt(currentTime, 2)}</strong> / {fmt(duration, 2)} s
+        <span className="unified-timeline__clock" aria-label="当前回放进度">
+          <strong className="unified-timeline__clock-cur">{fmt(currentTime, 2)}</strong>
+          <span className="unified-timeline__clock-sep">/</span>
+          <span className="unified-timeline__clock-dur">{fmt(duration, 2)} s</span>
         </span>
 
         <div className="unified-timeline__track-wrap">

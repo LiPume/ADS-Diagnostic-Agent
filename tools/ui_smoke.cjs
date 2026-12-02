@@ -70,7 +70,7 @@ async function roadFlow(page) {
 
   await step("首页进入统一驾驶舱，验证 22 场景筛选并播放 nuScenes 真实视频", async () => {
     await page.goto(base);
-    await page.getByRole("button", { name: /进入效果展示/ }).click();
+    await page.getByRole("button", { name: /进入工作台/ }).click();
     await expect(page.getByTestId("view-transition-stage")).toHaveAttribute(
       "data-view-transition-phase",
       "cockpit",
@@ -160,8 +160,22 @@ async function apolloFlow(page) {
 
     await button(page, "02 分析工作台").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "live");
+    await page.waitForTimeout(550);
     const t0 = Number(await liveSlider.inputValue());
-    await expect.poll(async () => Number(await liveSlider.inputValue())).toBeGreaterThan(t0 + 0.05);
+    await expect.poll(async () => Number(await liveSlider.inputValue())).toBeGreaterThan(t0 + 0.15);
+    // Verify live first-pass telemetry sync & zero-jitter timeline layout during active playback
+    await expect.poll(async () => page.locator(".apollo-evidence-card").innerText()).toContain("预测发布时刻");
+    const tlLayout = await page.evaluate(() => {
+      const play = document.querySelector(".cockpit-live .unified-timeline__play").getBoundingClientRect();
+      const clk = document.querySelector(".cockpit-live .unified-timeline__clock").getBoundingClientRect();
+      const win = document.querySelector(".cockpit-live .unified-timeline__win-btn").getBoundingClientRect();
+      return {
+        yDiff: Math.abs((play.top + play.height / 2) - (clk.top + clk.height / 2)),
+        winH: win.height,
+      };
+    });
+    assert.ok(tlLayout.yDiff <= 2, "时间轴读秒未与按钮水平居中：" + tlLayout.yDiff);
+    assert.ok(tlLayout.winH <= 34, "窗口按钮发生折行：" + tlLayout.winH);
   });
 
   await step("点击三维目标 #428，固定预测 #10081 并验证事后观测误差与下游消费链", async () => {

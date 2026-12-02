@@ -991,36 +991,83 @@ export default function ProductRoot() {
     isApollo,
   ]);
 
-  // Throttle /frame HTTP requests to ~8Hz while playing, and immediate on pause/seek
+  // Keep a live ref to apolloTime so playback throttling NEVER cancels its own timer every 16ms!
+  const apolloTimeRef = useRef(apolloTime);
+  apolloTimeRef.current = apolloTime;
+
   useEffect(() => {
     if (!isApollo) return;
     if (!apolloPlaying) {
-      setApolloQueryTime(Number(apolloTime.toFixed(9)));
+      setApolloQueryTime(Number(apolloTimeRef.current.toFixed(9)));
       return;
     }
-    const timer = window.setTimeout(() => {
-      setApolloQueryTime(Number(apolloTime.toFixed(3)));
-    }, 115);
-    return () => window.clearTimeout(timer);
-  }, [apolloPlaying, apolloTime, isApollo]);
+    // Immediate sync on play start, then true periodic ~7Hz throttle (never reset by 60fps rAF ticks!)
+    setApolloQueryTime(Number(apolloTimeRef.current.toFixed(3)));
+    const interval = window.setInterval(() => {
+      setApolloQueryTime(Number(apolloTimeRef.current.toFixed(3)));
+    }, 140);
+    return () => window.clearInterval(interval);
+  }, [apolloPlaying, isApollo, selectedEntry.id]);
 
-  const apolloFrameRes = useResource<Frame>(
-    isApollo && apolloDuration > 0
-      ? `${scenePath(selectedEntry.id)}/frame?t_s=${Math.min(apolloDuration, Math.max(0, apolloQueryTime))}`
-      : null,
-  );
-  const lastApolloFrameRef = useRef<{ sceneId: string; frame: Frame } | null>(null);
-  if (apolloFrameRes?.value) {
-    lastApolloFrameRef.current = {
-      sceneId: selectedEntry.id,
-      frame: apolloFrameRes.value,
+  // Sequential, deadlock-free live /frame fetcher so playing frames ALWAYS arrive on first pass!
+  const [apolloFrameState, setApolloFrameState] = useState<{
+    sceneId: string;
+    frame?: Frame;
+    error?: string | null;
+  } | null>(null);
+  const activeApolloSceneRef = useRef("");
+  activeApolloSceneRef.current = isApollo ? selectedEntry.id : "";
+  const frameInFlightRef = useRef(false);
+  const pendingFrameReqRef = useRef<{ sceneId: string; url: string } | null>(null);
+
+  const pumpFrameFetch = useCallback(() => {
+    if (frameInFlightRef.current) return;
+    const next = pendingFrameReqRef.current;
+    if (!next || next.sceneId !== activeApolloSceneRef.current) {
+      pendingFrameReqRef.current = null;
+      return;
+    }
+    pendingFrameReqRef.current = null;
+    frameInFlightRef.current = true;
+    request<Frame>(next.url)
+      .then((frame) => {
+        if (next.sceneId === activeApolloSceneRef.current) {
+          setApolloFrameState({ sceneId: next.sceneId, frame, error: null });
+        }
+      })
+      .catch((err) => {
+        if (next.sceneId === activeApolloSceneRef.current) {
+          setApolloFrameState((prev) => ({
+            sceneId: next.sceneId,
+            frame: prev?.sceneId === next.sceneId ? prev.frame : undefined,
+            error: err instanceof Error ? err.message : String(err),
+          }));
+        }
+      })
+      .finally(() => {
+        frameInFlightRef.current = false;
+        if (pendingFrameReqRef.current) {
+          pumpFrameFetch();
+        }
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!isApollo || apolloDuration <= 0) return;
+    const sceneId = selectedEntry.id;
+    const clampedT = Math.min(apolloDuration, Math.max(0, apolloQueryTime));
+    pendingFrameReqRef.current = {
+      sceneId,
+      url: `${scenePath(sceneId)}/frame?t_s=${clampedT}`,
     };
-  }
+    pumpFrameFetch();
+  }, [apolloDuration, apolloQueryTime, isApollo, pumpFrameFetch, selectedEntry.id]);
+
   const apolloFrame =
-    apolloFrameRes?.value ??
-    (lastApolloFrameRef.current?.sceneId === selectedEntry.id
-      ? lastApolloFrameRef.current.frame
-      : undefined);
+    apolloFrameState?.sceneId === selectedEntry.id ? apolloFrameState.frame : undefined;
+  const apolloFrameError =
+    apolloFrameState?.sceneId === selectedEntry.id ? apolloFrameState.error ?? null : null;
+  const apolloFrameLoading = isApollo && !apolloFrame;
 
   const analysisQuery = useMemo(() => {
     if (
@@ -1326,7 +1373,7 @@ export default function ProductRoot() {
       mediumRiskObjects: apolloScene?.targets?.length ?? 0,
       frameRiskLabel: evCount > 0 ? `${evCount} 项异常` : "采样正常",
       errorMessage:
-        apolloSceneInfo?.error ?? apolloFrameRes?.error ?? apolloAnalysisRes?.error ?? null,
+        apolloSceneInfo?.error ?? apolloFrameError ?? apolloAnalysisRes?.error ?? null,
       details: [
         {
           label: "自车速度",
@@ -1363,7 +1410,7 @@ export default function ProductRoot() {
     apolloAnalysisRes?.error,
     apolloEnv,
     apolloFrame,
-    apolloFrameRes?.error,
+    apolloFrameError,
     apolloScene,
     apolloSceneInfo?.error,
     apolloTime,
@@ -1434,6 +1481,7 @@ export default function ProductRoot() {
       <ApolloModuleEvidencePanel
         scene={apolloScene}
         frame={apolloFrame}
+        frameLoading={apolloFrameLoading}
         analysis={apolloAnalysis}
         selectedTargetId={selectedTargetId}
         onSelectTarget={handleSelectApolloTarget}
@@ -1874,6 +1922,7 @@ export default function ProductRoot() {
           showcaseRootRef.current = root;
         }}
         restoreScrollTop={viewPhase === "exiting" ? showcaseScrollTopRef.current : null}
+        ctaLabel="进入工作台"
       />
     );
 

@@ -245,6 +245,16 @@
   text-align: center;
 }
 
+.apollo-3d-leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+
 .apollo-3d-labels {
   position: absolute;
   inset: 0;
@@ -260,59 +270,72 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 7px;
-  border-radius: 5px;
-  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
   line-height: 1.25;
   white-space: nowrap;
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(8px);
+}
+
+.apollo-3d-tag--side,
+.apollo-3d-callout--side {
+  transform: none;
 }
 
 .apollo-3d-tag {
   pointer-events: auto;
-  border: 1px solid rgba(116, 224, 240, 0.72);
-  background: rgba(6, 24, 29, 0.84);
-  color: #dff8fb;
+  border: 1px solid rgba(103, 232, 249, 0.72);
+  background: rgba(8, 25, 34, 0.88);
+  color: #e4f9fc;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.34);
   cursor: pointer;
 }
 
 .apollo-3d-tag em {
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: rgba(95, 214, 244, 0.22);
-  color: #96ecff;
-  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.24);
+  color: #a5f3fc;
+  font-size: 11px;
   font-style: normal;
   font-weight: 800;
 }
 
 .apollo-3d-tag.is-selected,
+.apollo-3d-tag--amber,
 .apollo-3d-tag--lime {
-  border-color: #e2f665;
-  background: rgba(28, 38, 12, 0.9);
-  color: #f4ff9e;
-  box-shadow: 0 0 14px rgba(226, 246, 101, 0.35);
+  border-color: rgba(247, 201, 72, 0.92);
+  background: rgba(34, 27, 10, 0.9);
+  color: #fef3c7;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+.apollo-3d-tag--amber em,
+.apollo-3d-tag.is-selected em {
+  background: rgba(245, 158, 11, 0.28);
+  color: #fde68a;
 }
 
 .apollo-3d-callout {
   flex-direction: column;
   align-items: flex-start;
-  gap: 1px;
-  border: 1px solid rgba(255, 132, 116, 0.86);
-  background: rgba(38, 13, 16, 0.88);
-  color: #ffe5e0;
+  gap: 2px;
+  border: 1px solid rgba(255, 107, 122, 0.88);
+  background: rgba(42, 13, 18, 0.9);
+  color: #ffe4e6;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
 }
 
 .apollo-3d-callout--emerald {
-  border-color: rgba(114, 247, 206, 0.82);
-  background: rgba(9, 34, 29, 0.88);
-  color: #d9fff2;
+  border-color: rgba(52, 211, 153, 0.84);
+  background: rgba(8, 35, 29, 0.9);
+  color: #d1fae5;
 }
 
 .apollo-3d-callout small {
-  color: rgba(255, 224, 214, 0.82);
-  font-size: 10px;
+  color: rgba(241, 245, 249, 0.82);
+  font-size: 10.5px;
 }
 
 .apollo-3d-hud-top {
@@ -323,10 +346,46 @@
   z-index: 6;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   pointer-events: none;
+}
+
+.apollo-3d-hud-left-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.apollo-3d-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 3px 9px;
+  border: 1px solid rgba(148, 197, 214, 0.28);
+  border-radius: 999px;
+  background: rgba(8, 22, 30, 0.78);
+  color: #cde3ec;
+  font-size: 11px;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+}
+
+.apollo-3d-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.apollo-3d-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 3.5px;
+  border-radius: 2px;
 }
 
 .apollo-3d-badge {
@@ -556,15 +615,43 @@
   background: #164538;
 }
 
+.unified-timeline__win-btn {
+  white-space: nowrap;
+  flex: none;
+}
+
 .unified-timeline__clock {
-  min-width: 96px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex: 0 0 116px;
+  width: 116px;
+  height: 30px;
+  line-height: 1;
   color: #486860;
-  font-size: 11.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.unified-timeline__clock strong {
+.unified-timeline__clock-cur {
+  display: inline-block;
+  width: 44px;
+  text-align: right;
   color: #15362f;
+  font-weight: 800;
+}
+
+.unified-timeline__clock-sep {
+  opacity: 0.6;
+}
+
+.unified-timeline__clock-dur {
+  display: inline-block;
+  width: 58px;
+  text-align: left;
 }
 
 .unified-timeline__track-wrap {
@@ -1942,9 +2029,12 @@
 .cockpit-experience .unified-timeline__play,
 .cockpit-experience .unified-timeline__step,
 .cockpit-experience .unified-timeline__win-btn,
-.cockpit-experience .unified-timeline__rate,
+.cockpit-experience .unified-timeline__rate {
+  font-size: 12.5px;
+  min-height: 30px;
+}
 .cockpit-experience .unified-timeline__clock {
-  font-size: 13px;
+  font-size: 12px;
   min-height: 30px;
 }
 .cockpit-experience .unified-timeline__filters button,

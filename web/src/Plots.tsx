@@ -520,8 +520,8 @@ export function ClearanceFootprintView({
   if (!clearance.computable || !targetEntry || !targetEntry.computable) {
     return (
       <div className="clearance-caliper-empty" role="status">
-        <strong>规划与车身净空不可计算</strong>
-        <span>{targetEntry?.reason ?? clearance.reason ?? "当前时刻缺少有效外形、同步时钟或观测目标。"}</span>
+        <strong>两车安全车距暂不可计算</strong>
+        <span>{targetEntry?.reason ?? clearance.reason ?? "当前时刻缺少有效车体尺寸、同步时钟或观测目标。"}</span>
       </div>
     );
   }
@@ -534,7 +534,7 @@ export function ClearanceFootprintView({
   if (allPts.length < 4) {
     return (
       <div className="clearance-caliper-empty">
-        外形顶点不足，净空不可绘制。
+        车体轮廓顶点不足，车距示意图暂不可绘制。
       </div>
     );
   }
@@ -561,14 +561,14 @@ export function ClearanceFootprintView({
     <div className="clearance-caliper">
       <div className="clearance-caliper__metrics">
         <span>
-          实测最近净空：<strong>{fmt(targetEntry.actual_m, 2)} m</strong>
+          两车实测车距：<strong>{fmt(targetEntry.actual_m, 2)} m</strong>
         </span>
         <span>
-          所用规划净空：<strong>{fmt(targetEntry.planned_m, 2)} m</strong>
+          规划预期车距：<strong>{fmt(targetEntry.planned_m, 2)} m</strong>
         </span>
         {targetEntry.predicted_m != null && (
           <span>
-            规划对预测：<strong>{fmt(targetEntry.predicted_m, 2)} m</strong>
+            预测目标车距：<strong>{fmt(targetEntry.predicted_m, 2)} m</strong>
           </span>
         )}
       </div>
