@@ -1,55 +1,68 @@
-# 本机部署与数据准备
+# 本机部署与配置指南
 
-## 安装与启动
+## 一、环境要求与一键启动
 
-准备 Git、Node.js 22.13 或更高版本、npm、可运行的 `python3`，以及 uv 或 Python 3.12。原验收环境为 macOS arm64、Python 3.12、Node.js 26 和 Chrome。软件支持本机 macOS / Linux 环境，Apollo 索引用到 POSIX 文件锁。Windows 原生 Python 环境尚未验收。
+本软件面向本机 macOS / Linux 运行环境（Apollo 索引用到 POSIX 文件锁；Windows 原生 Python 尚未验收）：
 
-在软件根目录运行。首次启动从 GitHub 下载固定版本的 Autodrive，从 npm 和 Python 软件源安装依赖。启动器复用已安装的依赖和已建立的场景索引。
+- **基础工具**：Git、Node.js 22.13+（含 npm）、Python 3.12（或 `uv`）、Chrome 浏览器。
+- **启动方式**（无需设置任何终端大模型环境变量）：
 
 ```sh
 ./start.sh
 ```
 
-保持终端打开，在同一台电脑的浏览器访问相应地址。按 Ctrl-C 结束本次启动的前后端服务。
+启动器自动安装或复用 `.venv` 与 `.local/frontend` 依赖，并在本机回环地址拉起两个服务：
 
-| 用途 | 启动后访问的地址 |
+| 服务 / 页面 | 访问地址 |
 | --- | --- |
-| Apollo Scene 03 | `http://127.0.0.1:5173/?source=apollo&scene=scene03` |
-| nuScenes 驾驶舱 | `http://127.0.0.1:5173/?source=nuscenes` |
+| 统一工作台直达入口 | `http://127.0.0.1:5173/?cockpit=1` |
+| 产品展示首页 | `http://127.0.0.1:5173/` |
 | FastAPI 接口文档 | `http://127.0.0.1:8080/docs` |
 
-如仅需装配环境和构建场景索引，运行 `./start.sh --prepare`。启动器按 [Python 依赖清单](../requirements.lock) 安装后端环境，在 `.local/frontend/` 装配前端，并使用上游的 npm 锁文件。已有 Autodrive 副本时可设置 `AUTODRIVE_ROOT` 指向提交 `50de09110f7636a1756923258289ee93bf5d4383` 的检出目录。
+仅装配环境与构建索引而不常驻运行，可执行 `./start.sh --prepare`。按 `Ctrl-C` 优雅停止本次启动的前后端服务。
 
-## 在另一台电脑装入案例
+## 二、可视化配置大模型 API（替代终端环境变量）
 
-**已有案例缓存包。** 在新克隆的软件根目录解压线下提供的 `案例缓存-V1.0.zip`，保留包内的隐藏目录 `.local/`，然后运行 `./start.sh`。包中有 12 个 Apollo 回放索引、12 条冻结历史摘要和 10 个 nuScenes 场景使用的媒体。在已装全案例且可读取历史结果的机器上，可用 `.venv/bin/python tools/case_pack.py` 生成该包。项目组按数据授权范围分发。
+软件内置「模型与系统设置」可视化配置中心，普通用户无需编辑 `.env` 或在终端配置环境变量：
 
-**已有 Apollo 研究目录。** 设置 `ADS_RESEARCH_ROOT` 指向含 `experiments/hint_reproduction/canonical_inputs.json` 的目录。如果该目录就是软件的上级目录，可省略设置。启动器会为 12 个案例建立或复用索引。只有新日志时，在 Apollo 工作台点击「导入 Record」选择文件，等待后台解析完成。[Apollo 案例库说明](APOLLO.md)
+1. 点击页面右上角顶栏 **「配置模型」**（或在 `03 智能体诊断` 控制台点击 **「配置模型」**）。
+2. 填写 **服务提供商名称**、**Base URL**（如 `https://api.deepseek.com/v1`、`https://api.openai.com/v1` 或本机 Ollama / vLLM 地址）、**API Key** 和 **Model Name**，高级选项（超时秒数、最大输出 Token）默认折叠。
+3. 点击 **「保存配置」** 与 **「测试连接」**。连接测试通过本机后端向所填接口发起真实最小探测请求并回报实测延迟与 Token；连接失败时按错误类型（Key 无效、额度不足、模型不存在、超时、网络不可达）明确提示。
+4. 切换至 **「调用记录」** 页签可查看每次真实 API 调用时间、模型名、用途、服务商实际返回的输入/输出 Token、耗时及成败状态。
 
-**已有 nuScenes 数据。** 设置 `NUSCENES_PUBLIC` 指向含场景视频、点云和遥测的已转换 `frontend/public` 目录，重新启动。如果只有 nuScenes mini 原始数据，在独立的 Autodrive 副本中按其说明配置 `NUSCENES_DATAROOT`、`PYTHON_BIN` 和 ffmpeg，运行 `scripts/build_demo_assets.sh` 后再指定 `NUSCENES_PUBLIC`。自车位姿和前视帧来自采集数据，油门、制动和转向由车辆运动估算，规划路径由转换工具生成。[nuScenes 官网](https://www.nuscenes.org/)
+### 密钥安全存储策略
 
-## 离线诊断与可选模型
+- **macOS**：优先写入当前登录用户的系统钥匙串（macOS Keychain，通过 `/usr/bin/security` 访问），服务重启后自动恢复。
+- **Linux / 无钥匙串环境**：降级写入 `.local/server/.secrets.json`（权限强制设为 `0600`），该目录位于 `.gitignore`，不进入 Git 仓库或前端构建产物。
+- **前端脱敏**：保存后所有查询接口仅返回脱敏摘要（如 `sk-••••••73c`），前端不会读取明文 API Key。所有模型请求均仅从本机后端直接发往用户所配置的 Base URL，不经过项目作者服务器。
 
-Apollo 默认按所选目标和时窗执行本地测量与诊断，冻结的 HINT 结果在历史档案中单独查询。nuScenes 提供当前帧分析和全场景报告。回放和本地诊断都可以在无模型凭据的情况下运行。
+## 三、导入自有日志与可选资产准备
 
-如需调用 OpenAI 兼容服务，在**后端启动进程**的环境中设置 `ADS_ENABLE_MODEL=1`、`OPENAI_API_KEY`、`OPENAI_BASE_URL` 和 `OPENAI_MODEL` 后重新启动。Apollo 还需在页面勾选「模型复核」。该操作会将窗口证据发送给配置的服务，可能计费。nuScenes 实时分析及全场景诊断也可在此模式下调用模型。模型未配置、超时或输出校验失败时，页面保留本地结果。API Key 仅保存在后端环境变量中。
+### 1. 直接导入未知 Apollo `.record` 日志（零前置依赖）
 
-## 数据与报告放在哪里
+无需预装任何内置案例包。启动 `./start.sh` 后，在 `01 场景管理` 点击 **「导入我的日志」** 上传任意 Apollo Cyber RT `.record` 文件即可：
 
-| 内容 | 默认位置或用途 |
-| --- | --- |
-| Apollo 回放索引 | `.local/apollo/`，可用 `ADS_CACHE_DIR` 更改 |
-| 诊断报告 | `.local/server/reports.sqlite3`，可从界面查询和导出 JSON |
-| 用户导入的文件 | `.local/server/imports/` |
-| 服务状态目录 | 默认为 `.local/server/`，可用 `ADS_STATE_DIR` 更改 |
-| 前端构建产物 | 在 `.local/frontend/` 执行 `npm run build` 后生成 `.local/frontend/dist/` |
+- 系统流式保存文件、校验 Cyber RT 头并异步建立 SQLite 索引（默认单文件上限 8 GiB，可通过 `ADS_MAX_RECORD_BYTES` 调整）。
+- 缺少高精地图时自动以 10m 尺度三维网格重建车辆与轨迹，并跳过地图依赖类 STL 规则（如 `SAFE_MERGE`、`NO_STOP_IN_JUNCTION`），不阻断 `NO_COLLISION`、`NO_STUCK` 及预测/规划/控制诊断。
+- 若需在用户导入日志上启用高精地图与精确车身净空计算，可在 `02 分析工作台` 的「模块证据分析」点击 **「地图 / 车体」** 上传高精地图 JSON 或填写自车长/宽/后轴偏置，也可在「模型与系统设置 → 诊断与系统设置」配置默认导入车体外形。
 
-本地缓存、原始日志、模型环境文件和案例包按各自授权范围保管。Git 交付包含整合代码、依赖清单和装配工具。
+### 2. 可选：装入内置示例案例包
 
-## 常见问题
+- **内置 12 个 Apollo 仿真示例 + 10 个 nuScenes 场景**：在软件根目录解压授权分发的 `案例缓存-V1.0.zip`（保留 `.local/`），或将 `ADS_RESEARCH_ROOT` 指向研究目录后运行 `./start.sh`。
+- **nuScenes 媒体**：设置 `NUSCENES_PUBLIC` 指向已转换的 `frontend/public` 目录后重新启动。
 
-- **端口已被占用。** 启动器在本机回环地址使用 5173 和 8080 端口。若已有本软件在运行，可以直接打开浏览器访问。需要重启时，先在原启动终端按 Ctrl-C。
-- **首次启动无法下载。** 检查本机到 GitHub、npm 和 PyPI 的连接。换机时可复制已授权的案例缓存，Python 和 Node 依赖仍需在目标机安装。
-- **只看到目录，没有回放。** 按上面的数据准备步骤导入 Apollo Record 或补齐道路场景媒体，再检查场景的数据完整性。
-- **界面显示「缺失」。** 可能是字段无记录、游标附近缺少有效消息，或输入头不能唯一匹配。新导入的日志也可能缺少冻结 STL 监测、历史模型输出或车身几何。以场景数据详情列出的话题和消息数为准。
-- **Apollo 场景没有前视视频或点云。** 回放页按场景能力显示可用视图。可以在俯视图核对车辆运动、障碍物和各模块轨迹。
+## 四、本机数据目录与持久化
+
+| 数据类别 | 默认存储路径 | 环境变量覆盖 |
+| --- | --- | --- |
+| Apollo 回放 SQLite 索引与自定义地图/几何 | `.local/apollo/` | `ADS_CACHE_DIR` |
+| 模型配置元数据、调用台账与系统参数 | `.local/server/model_config.sqlite3` | `ADS_STATE_DIR` |
+| 诊断报告持久化档案库 | `.local/server/reports.sqlite3` | `ADS_STATE_DIR` |
+| 用户导入的原始 `.record` 文件 | `.local/server/imports/` | `ADS_STATE_DIR` |
+| 降级凭据文件（非 Keychain 环境，`0600`） | `.local/server/.secrets.json` | `ADS_CREDENTIAL_BACKEND=file` |
+
+## 五、常见问题排查
+
+- **端口 5173 或 8080 已被占用**：请先停止先前运行的 `./start.sh` 进程，再重新启动。
+- **测试连接提示「API Key 无效」或「模型不存在」**：核对对应服务商后台的密钥、Base URL 结尾路径（通常含 `/v1`）以及该账户可用的精确 Model Name。
+- **界面部分指标显示「不可计算」或 STL 显示「不适用」**：这是软件的诚实性保护机制——当外部日志缺少自车外形参数、高精地图、红绿灯话题或预测未覆盖所选提前量时，系统拒绝伪造估算值，并在说明栏给出缺失原因。

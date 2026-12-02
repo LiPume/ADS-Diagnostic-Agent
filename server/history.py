@@ -59,6 +59,30 @@ class Reports:
             row = db.execute("SELECT payload FROM report WHERE id=?", (report_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def summary_by_scene(self) -> dict[str, dict]:
+        with closing(self.connect()) as db:
+            rows = db.execute(
+                """
+                SELECT scene, COUNT(*) AS cnt, MAX(created) AS latest_at
+                FROM report
+                GROUP BY scene
+                """
+            ).fetchall()
+            out = {}
+            for scene, cnt, latest_at in rows:
+                latest_row = db.execute(
+                    "SELECT id, mode, conclusion FROM report WHERE scene=? ORDER BY created DESC, id DESC LIMIT 1",
+                    (scene,),
+                ).fetchone()
+                out[scene] = {
+                    "report_count": int(cnt),
+                    "latest_at": latest_at,
+                    "latest_id": latest_row[0] if latest_row else None,
+                    "latest_mode": latest_row[1] if latest_row else None,
+                    "latest_conclusion": latest_row[2] if latest_row else None,
+                }
+        return out
+
 
 def historical(root: Path, scene: str) -> list[dict]:
     """Fetch the registered model output only. The evaluation labels are outside this path."""

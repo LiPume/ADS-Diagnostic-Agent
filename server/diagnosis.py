@@ -1,10 +1,11 @@
-"""Explain measured anomalies with timestamped references and explicit scope."""
+"""Explain measured anomalies with timestamped references, live HINT skills, and agent reasoning."""
 
 from __future__ import annotations
 
 import json
 import math
 from collections import defaultdict
+from typing import Any
 from uuid import uuid4
 
 from openai import OpenAI
@@ -12,19 +13,30 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .history import now
 
-# Observation families that support investigating a module. A STOP transition
-# and an archived safety violation are kept as context, not diagnoses.
+# Observation families that support investigating a module.
 INVESTIGATE = {
     "prediction_static_motion",
     "prediction_error",
+    "prediction_moving_empty",
+    "prediction_output_integrity",
+    "prediction_timeliness",
+    "prediction_status",
+    "prediction_probability",
     "missing_input",
     "planning_status",
+    "planning_estop",
+    "planning_empty_trajectory",
+    "planning_accel_bounds",
+    "planning_time_order",
+    "planning_stop_near_violation",
     "control_tracking",
+    "control_actuation",
+    "control_lateral_error",
 }
 FOLLOWUP = {
-    "Prediction": "核对同一目标的静态标记、候选概率、预测时距与后续感知位置。",
-    "Planning": "沿输入头核对实际消费的预测，检查同一目标的决策变化和剩余净空。",
-    "Control": "检查实际引用的规划消息、对应参考点、纵向参考值及车辆跟踪状态。",
+    "Prediction": "核对同一目标的静态标记、priority 优先级、候选轨迹与后续实测位置偏差。",
+    "Planning": "沿输入头核对实际消费的预测，检查目标决策变化、E-Stop 状态及车身净空。",
+    "Control": "检查控制引用的规划消息、同坐标参考速度/加速度与实际底盘跟踪响应。",
 }
 
 
@@ -36,7 +48,7 @@ class ModelReview(BaseModel):
 
 
 def model_review(report, settings: tuple[str, str, str]) -> dict:
-    """Only transmit an allowlisted projection; an external opinion is kept separate."""
+    """Legacy allowlisted single-shot review retained for backwards-compatible tests."""
     key, base, model = settings
     evidence = report["evidence"][:60]
     source_ids = {e["id"] for e in evidence}
@@ -83,28 +95,7 @@ def model_review(report, settings: tuple[str, str, str]) -> dict:
         }
 
 
-def make_report(scene: dict, analysis: dict, start: float, end: float, target: int | None) -> dict:
-    rows = sorted(analysis.get("events", []), key=lambda x: x["t_s"])
-    evidence, groups = [], defaultdict(list)
-    for row in rows:
-        if not start <= row["t_s"] <= end:
-            continue
-        item = {
-            k: row[k]
-            for k in ("t_s", "module", "title", "detail", "source", "target_id", "seq", "record_ns")
-            if k in row
-        }
-        item["id"] = f"E{len(evidence) + 1:04d}"
-        evidence.append(item)
-        if item["source"] in INVESTIGATE and item["module"] in FOLLOWUP:
-            groups[item["module"]].append(item["id"])
-    candidates = [dict(module=m, evidence_ids=ids) for m, ids in groups.items()]
-    conclusion = (
-        "按窗口内的日志证据，建议复核 " + "、".join(groups) + "。事故因果责任仍缺少独立验证。"
-        if groups
-        else "所选窗口证据不足，无法定位故障模块。"
-    )
-    samples = analysis.get("samples", [])
+def _compute_metric_ranges(samples: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     names = (
         "target_speed_mps",
         "prediction_error_m",
@@ -129,9 +120,14 @@ def make_report(scene: dict, analysis: dict, start: float, end: float, target: i
         ]
         if values:
             ranges[name] = dict(min=min(values), max=max(values), sample_count=len(values))
+    return ranges
+
+
+def _scene_snapshot(scene: dict[str, Any]) -> dict[str, Any]:
     scene_fields = (
         "id",
         "name",
+        "display_name",
         "duration_s",
         "record_sha256",
         "record_revision",
@@ -143,11 +139,37 @@ def make_report(scene: dict, analysis: dict, start: float, end: float, target: i
         "completeness",
         "missing_topics",
     )
+    return {k: scene[k] for k in scene_fields if k in scene}
+
+
+def make_report(scene: dict, analysis: dict, start: float, end: float, target: int | None) -> dict:
+    """Legacy baseline window report builder (retained for direct unit test compatibility)."""
+    rows = sorted(analysis.get("events", []), key=lambda x: x["t_s"])
+    evidence, groups = [], defaultdict(list)
+    for row in rows:
+        if not start <= row["t_s"] <= end:
+            continue
+        item = {
+            k: row[k]
+            for k in ("t_s", "module", "title", "detail", "source", "target_id", "seq", "record_ns")
+            if k in row
+        }
+        item["id"] = f"E{len(evidence) + 1:04d}"
+        evidence.append(item)
+        if item["source"] in INVESTIGATE and item["module"] in FOLLOWUP:
+            groups[item["module"]].append(item["id"])
+    candidates = [dict(module=m, evidence_ids=ids) for m, ids in groups.items()]
+    conclusion = (
+        "按窗口内的日志证据，建议复核 " + "、".join(groups) + "。事故因果责任仍缺少独立验证。"
+        if groups
+        else "所选窗口证据不足，无法定位故障模块。"
+    )
+    samples = analysis.get("samples", [])
     return dict(
         id=uuid4().hex,
         schema_version="apollo-report-1.0",
         scene_id=scene["id"],
-        scene={k: scene[k] for k in scene_fields if k in scene},
+        scene=_scene_snapshot(scene),
         created_at=now(),
         origin="live",
         mode="offline",
@@ -162,7 +184,7 @@ def make_report(scene: dict, analysis: dict, start: float, end: float, target: i
         trajectory_control=dict(
             sample_count=len(samples),
             target_id=analysis.get("target_id"),
-            metrics=ranges,
+            metrics=_compute_metric_ranges(samples),
             samples=samples,
             method=analysis.get("method"),
         ),
@@ -172,4 +194,221 @@ def make_report(scene: dict, analysis: dict, start: float, end: float, target: i
         ]
         + list(analysis.get("limitations", [])),
         model_review={"status": "disabled"},
+    )
+
+
+def build_grounded_evidence(
+    analysis: dict[str, Any],
+    stl_result: dict[str, Any],
+    skill_bundle: dict[str, Any],
+    start: float,
+    end: float,
+) -> list[dict[str, Any]]:
+    """Collect deduplicated, live-computed evidence rows across STL, 6 HINT skills, and window analysis."""
+    raw_items: list[dict[str, Any]] = []
+
+    # 1. Live STL violations (computed directly from current log!)
+    for viol in stl_result.get("violations") or []:
+        t_s = viol.get("first_violation_t_s")
+        if t_s is None or not (start - 1e-6 <= float(t_s) <= end + 1e-6):
+            continue
+        raw_items.append(
+            {
+                "t_s": float(t_s),
+                "module": "STL",
+                "source": "live_stl_violation",
+                "skill": "hint-stl-monitor",
+                "title": f"规约违反：{viol['name']}（{viol.get('title', '')}）",
+                "detail": f"实时 STL 监测在 {float(t_s):.2f}s 首次检出违反 {viol['name']}，最小鲁棒度 {viol.get('robustness')}。",
+                "target_id": None,
+                "seq": None,
+                "record_ns": viol.get("first_violation_ns"),
+            }
+        )
+
+    # 2. All findings from the 6 executable HINT skills
+    for f in skill_bundle.get("findings") or []:
+        t_s = f.get("t_s")
+        if t_s is None or not (start - 1e-6 <= float(t_s) <= end + 1e-6):
+            continue
+        raw_items.append(
+            {
+                "t_s": float(t_s),
+                "module": f["module"],
+                "source": f["source"],
+                "skill": f.get("skill"),
+                "title": f["title"],
+                "detail": f["detail"],
+                "target_id": f.get("target_id"),
+                "seq": f.get("seq"),
+                "record_ns": f.get("record_ns"),
+            }
+        )
+
+    # 3. Non-archived contextual events from window analysis (skip frozen archived_stl!)
+    for row in analysis.get("events") or []:
+        if row.get("source") == "archived_stl":
+            continue
+        t_s = row.get("t_s")
+        if t_s is None or not (start - 1e-6 <= float(t_s) <= end + 1e-6):
+            continue
+        raw_items.append(
+            {
+                k: row[k]
+                for k in ("t_s", "module", "title", "detail", "source", "target_id", "seq", "record_ns")
+                if k in row
+            }
+        )
+
+    # Deduplicate by (source, module, target_id) preferring the highest-detail / earliest skill entry
+    seen: set[tuple[Any, Any, Any]] = set()
+    deduped: list[dict[str, Any]] = []
+    for item in raw_items:
+        key = (
+            item.get("source"),
+            item.get("module"),
+            item.get("target_id"),
+            round(float(item["t_s"]), 1) if item.get("source") == "record_decision_change" else None,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(item)
+
+    deduped.sort(key=lambda x: (float(x["t_s"]), x.get("module") or ""))
+    for idx, item in enumerate(deduped, 1):
+        item["id"] = f"E{idx:04d}"
+    return deduped
+
+
+def make_hint_report(
+    scene: dict[str, Any],
+    analysis: dict[str, Any],
+    stl_result: dict[str, Any],
+    skill_bundle: dict[str, Any],
+    evidence: list[dict[str, Any]],
+    start: float,
+    end: float,
+    target: int | None,
+    *,
+    agent_result: dict[str, Any] | None = None,
+    execution_steps: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Assemble the unified live HINT diagnosis report (offline or agent mode)."""
+    groups: dict[str, list[str]] = defaultdict(list)
+    for item in evidence:
+        if item.get("source") in INVESTIGATE and item.get("module") in FOLLOWUP:
+            groups[item["module"]].append(item["id"])
+
+    ranked = skill_bundle.get("ranked_candidates") or []
+    ordered_modules = [r["module"] for r in ranked if r["module"] in groups]
+    for m in groups:
+        if m not in ordered_modules:
+            ordered_modules.append(m)
+
+    candidates = [
+        {
+            "module": m,
+            "evidence_ids": groups[m],
+            "role": next((r["role"] for r in ranked if r["module"] == m), "SOURCE_CANDIDATE"),
+            "score": next((r["score"] for r in ranked if r["module"] == m), 60),
+        }
+        for m in ordered_modules
+    ]
+
+    is_agent = agent_result is not None and agent_result.get("status") == "completed"
+    if is_agent:
+        rc = agent_result.get("root_cause_module")
+        if rc and not any(c["module"] == rc for c in candidates):
+            candidates.insert(
+                0,
+                {
+                    "module": rc,
+                    "evidence_ids": list(agent_result.get("evidence_ids") or []),
+                    "role": "AGENT_PRIMARY",
+                    "score": int(round(float(agent_result.get("confidence", 0.7)) * 100)),
+                },
+            )
+        elif rc:
+            candidates.sort(key=lambda c: 0 if c["module"] == rc else 1)
+
+        conclusion = agent_result["conclusion"]
+        conclusion_status = "ROOT_CAUSE_IDENTIFIED" if rc else "INSUFFICIENT_EVIDENCE"
+        recommendations = agent_result.get("recommendations") or [
+            FOLLOWUP[m] for m in ordered_modules if m in FOLLOWUP
+        ] or ["补充缺失日志话题或扩大分析时间窗后复查。"]
+        model_review_compat = {
+            "status": "completed",
+            "model": agent_result.get("model"),
+            "provider": agent_result.get("provider"),
+            "module": rc,
+            "evidence_ids": agent_result.get("evidence_ids") or [],
+            "rationale": agent_result.get("rationale") or "",
+            "confidence": agent_result.get("confidence"),
+        }
+        mode = "agent"
+        engine = "hint-agent-v2"
+    else:
+        if ordered_modules:
+            primary = ordered_modules[0]
+            others = ordered_modules[1:]
+            suffix = f"（次要关联：{', '.join(others)}）" if others else ""
+            conclusion = f"离线 HINT 技能核验建议优先排查 {primary} 模块{suffix}，共检出 {len(evidence)} 条可回放证据。"
+            conclusion_status = "CANDIDATES"
+        elif stl_result.get("violations"):
+            vnames = "、".join(v["name"] for v in stl_result["violations"][:3])
+            conclusion = f"实时 STL 检出规约违反（{vnames}），但模块阈值未锁定单一根因，建议启用智能体模式深入排查。"
+            conclusion_status = "INSUFFICIENT_EVIDENCE"
+        else:
+            conclusion = "所选窗口内证据不足或未检出显著模块故障，无法定位确定性根因。"
+            conclusion_status = "INSUFFICIENT_EVIDENCE"
+        recommendations = [FOLLOWUP[m] for m in ordered_modules if m in FOLLOWUP] or [
+            "检查缺失话题或切换至智能体诊断模式进行跨模块交互核验。"
+        ]
+        model_review_compat = {"status": "disabled"}
+        mode = "offline"
+        engine = "hint-offline-skills-v2"
+
+    samples = analysis.get("samples", [])
+    limitations: list[str] = []
+    if scene.get("missing_topics"):
+        limitations.append("缺失话题：" + "、".join(scene["missing_topics"]))
+    if not stl_result.get("map_available"):
+        limitations.append("当前日志未绑定高精地图，路口/停止线/信号灯相关 STL 规约已自动跳过。")
+    if stl_result.get("geometry_note"):
+        limitations.append(stl_result["geometry_note"])
+    if is_agent and agent_result.get("limitations"):
+        limitations.extend(agent_result["limitations"])
+    if not limitations:
+        limitations.append("离线与智能体结论基于当前记录日志核验，事故最终因果责任仍需闭环干预复现。")
+
+    return dict(
+        id=uuid4().hex,
+        schema_version="apollo-report-2.0",
+        scene_id=scene["id"],
+        scene=_scene_snapshot(scene),
+        created_at=now(),
+        origin="live",
+        mode=mode,
+        engine=engine,
+        window=dict(start_s=start, end_s=end, target_id=target),
+        candidates=candidates,
+        evidence=evidence,
+        conclusion=conclusion,
+        conclusion_status=conclusion_status,
+        recommendations=recommendations,
+        stl_monitor=stl_result,
+        hint_skills=skill_bundle.get("skills") or [],
+        gates_triggered=skill_bundle.get("gates_triggered") or [],
+        agent_diagnosis=agent_result,
+        execution_steps=execution_steps or [],
+        trajectory_control=dict(
+            sample_count=len(samples),
+            target_id=analysis.get("target_id"),
+            metrics=_compute_metric_ranges(samples),
+            samples=samples,
+            method=analysis.get("method"),
+        ),
+        limitations=limitations,
+        model_review=model_review_compat,
     )

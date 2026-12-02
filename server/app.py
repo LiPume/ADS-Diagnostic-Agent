@@ -1,4 +1,4 @@
-"""Local integration of the pinned Autodrive ASGI app and the Apollo adapter."""
+"""Local integration of the pinned Autodrive ASGI app, HINT diagnosis engine, and visual model config center."""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import anyio
@@ -25,8 +27,12 @@ from starlette.concurrency import run_in_threadpool
 
 from apollo_environment import scene_catalog_profile
 from apollo_store import ApolloStore
+from hint_agent import AgentDiagnosisError, run_hint_agent
+from hint_skills import run_all_hint_skills
+from hint_stl import run_live_stl_monitor
 from . import diagnosis, nuscenes
 from .history import Reports, historical, now
+from .model_config import ModelConfigStore
 
 BASE = Path(__file__).resolve().parents[1]
 UPSTREAM = Path(os.getenv("AUTODRIVE_ROOT", BASE / "upstream")).resolve()
@@ -37,12 +43,13 @@ PUBLIC = Path(
 ).resolve()
 STATE = Path(os.getenv("ADS_STATE_DIR", BASE / ".local/server")).resolve()
 RESEARCH = Path(os.getenv("ADS_RESEARCH_ROOT", BASE.parent)).resolve()
-# Capture only explicitly configured process settings before the optional
-# dotenv reader in the upstream server runs.
+
+# Optional legacy env fallback (visual ModelConfigStore takes precedence for real users)
 MODEL = tuple(
     os.getenv(k, "").strip() for k in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL")
 )
 MODEL_ENABLED = os.getenv("ADS_ENABLE_MODEL") == "1" and all(MODEL)
+
 if not (UPSTREAM / "backend/server.py").is_file():
     raise RuntimeError("缺少固定版本 Autodrive，请运行产品安装脚本或配置 AUTODRIVE_ROOT。")
 sys.path.insert(0, str(UPSTREAM))
@@ -52,16 +59,69 @@ from backend.diagnosis_jobs import DiagnosisJobManager
 from autodrive_harness import DiagnosisProgress, SceneCatalog
 from autodrive_harness.pipeline import DiagnosisCancelled
 
-original.OPENAI_API_KEY = MODEL[0] if MODEL_ENABLED else ""
-if MODEL_ENABLED:
-    original.OPENAI_BASE_URL, original.OPENAI_MODEL = MODEL[1:]
 original.scene_catalog = SceneCatalog(PUBLIC, PUBLIC / "scenes.json")
 store = ApolloStore(research_root=RESEARCH)
 reports = Reports(STATE)
+model_configs = ModelConfigStore(STATE)
 UPLOADS = STATE / "imports"
 UPLOADS.mkdir(exist_ok=True)
 LIMIT = int(os.getenv("ADS_MAX_RECORD_BYTES", 8 * 1024**3))
 logger = logging.getLogger(__name__)
+
+# Real-time backend execution step & agent tool-call trace store (keyed by trace_token)
+_TRACE_LOCK = threading.Lock()
+_JOB_TRACES: dict[str, dict[str, Any]] = {}
+_JOB_TOKEN_BY_ID: dict[str, str] = {}
+
+PHASE_LABELS = {
+    "queued": "等待执行",
+    "validation": "数据检查",
+    "alignment": "时序对齐",
+    "stl_monitoring": "规约监测",
+    "skill_analysis": "异常检测",
+    "evidence": "证据分析",
+    "narrative": "根因推理",
+    "agent_reasoning": "根因推理",
+    "report": "报告生成",
+    "complete": "诊断完成",
+    "failed": "诊断失败",
+    "cancelled": "已取消",
+}
+
+
+def sync_upstream_model() -> None:
+    """Propagate the user's active visual API config (never author defaults) into the nuScenes module."""
+    creds = model_configs.resolve_runtime_credentials()
+    if creds:
+        original.OPENAI_API_KEY = creds["api_key"]
+        original.OPENAI_BASE_URL = creds["base_url"]
+        original.OPENAI_MODEL = creds["model"]
+    elif MODEL_ENABLED:
+        original.OPENAI_API_KEY, original.OPENAI_BASE_URL, original.OPENAI_MODEL = MODEL
+    else:
+        original.OPENAI_API_KEY = ""
+        original.OPENAI_BASE_URL = ""
+        original.OPENAI_MODEL = ""
+
+
+sync_upstream_model()
+
+
+def _resolve_active_credentials(profile_id: str | None = None) -> dict[str, Any] | None:
+    creds = model_configs.resolve_runtime_credentials(profile_id)
+    if creds:
+        return creds
+    if MODEL_ENABLED and not profile_id:
+        return {
+            "id": "env-legacy",
+            "provider": "Environment",
+            "api_key": MODEL[0],
+            "base_url": MODEL[1],
+            "model": MODEL[2],
+            "timeout_s": 60.0,
+            "max_tokens": 2048,
+        }
+    return None
 
 
 class DiagnosisRequest(BaseModel):
@@ -69,7 +129,60 @@ class DiagnosisRequest(BaseModel):
     start_s: float = Field(default=0, ge=0)
     end_s: float | None = Field(default=None, ge=0)
     target_id: int | None = None
-    mode: Literal["offline", "model"] = "offline"
+    mode: Literal["offline", "agent", "model"] = "offline"
+    profile_id: str | None = None
+
+
+class ProfileCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: str = Field(min_length=1, max_length=80)
+    base_url: str = Field(min_length=1, max_length=320)
+    api_key: str = Field(min_length=1, max_length=512)
+    model: str = Field(min_length=1, max_length=160)
+    timeout_s: float = Field(default=60.0, ge=5.0, le=300.0)
+    max_tokens: int = Field(default=2048, ge=128, le=16384)
+    set_active: bool = True
+
+
+class ProfileUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: str | None = Field(default=None, max_length=80)
+    base_url: str | None = Field(default=None, max_length=320)
+    api_key: str | None = Field(default=None, max_length=512)
+    model: str | None = Field(default=None, max_length=160)
+    timeout_s: float | None = Field(default=None, ge=5.0, le=300.0)
+    max_tokens: int | None = Field(default=None, ge=128, le=16384)
+    set_active: bool | None = None
+
+
+class ConnectionTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    profile_id: str | None = None
+    provider: str | None = Field(default=None, max_length=80)
+    base_url: str | None = Field(default=None, max_length=320)
+    api_key: str | None = Field(default=None, max_length=512)
+    model: str | None = Field(default=None, max_length=160)
+    timeout_s: float = Field(default=20.0, ge=5.0, le=60.0)
+
+
+class SystemSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pred_error_threshold_m: float | None = None
+    control_speed_diff_mps: float | None = None
+    moving_speed_mps: float | None = None
+    static_displacement_m: float | None = None
+    low_speed_gate_mps: float | None = None
+    max_agent_steps: int | None = None
+    default_ego_length_m: float | None = None
+    default_ego_width_m: float | None = None
+    default_ego_rear_axle_offset_m: float | None = None
+
+
+class SceneGeometryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    length: float | None = None
+    width: float | None = None
+    rear_axle_offset: float | None = 0.0
 
 
 class ArchiveOnCompletion(DiagnosisJobManager):
@@ -103,13 +216,93 @@ class ArchiveOnCompletion(DiagnosisJobManager):
         super()._add_terminal(job_id)
 
 
+def _trace_init(trace_key: str, mode: str) -> None:
+    steps = [
+        {"id": "validation", "label": "数据检查", "status": "pending", "detail": "", "duration_ms": None},
+        {"id": "stl_monitoring", "label": "规约监测", "status": "pending", "detail": "", "duration_ms": None},
+        {"id": "skill_analysis", "label": "异常检测", "status": "pending", "detail": "", "duration_ms": None},
+        {"id": "evidence", "label": "证据分析", "status": "pending", "detail": "", "duration_ms": None},
+    ]
+    if mode in ("agent", "model"):
+        steps.append(
+            {"id": "agent_reasoning", "label": "根因推理", "status": "pending", "detail": "", "duration_ms": None}
+        )
+    steps.append({"id": "report", "label": "报告生成", "status": "pending", "detail": "", "duration_ms": None})
+    with _TRACE_LOCK:
+        if len(_JOB_TRACES) > 80:
+            oldest = list(_JOB_TRACES.keys())[:20]
+            for k in oldest:
+                _JOB_TRACES.pop(k, None)
+        _JOB_TRACES[trace_key] = {
+            "phase_id": "validation",
+            "phase_label": "数据检查",
+            "mode": mode,
+            "steps": steps,
+            "tool_calls": [],
+            "error": None,
+        }
+
+
+def _trace_set_error(trace_key: str, message: str) -> None:
+    with _TRACE_LOCK:
+        bag = _JOB_TRACES.get(trace_key)
+        if bag:
+            bag["error"] = message
+
+
+def _trace_update_step(trace_key: str, step_id: str, status: str, detail: str = "", duration_ms: int | None = None) -> None:
+    with _TRACE_LOCK:
+        bag = _JOB_TRACES.get(trace_key)
+        if not bag:
+            return
+        bag["phase_id"] = step_id
+        bag["phase_label"] = PHASE_LABELS.get(step_id, step_id)
+        for s in bag["steps"]:
+            if s["id"] == step_id:
+                s["status"] = status
+                if detail:
+                    s["detail"] = detail
+                if duration_ms is not None:
+                    s["duration_ms"] = duration_ms
+                break
+
+
+def _trace_add_tool(trace_key: str, tool_entry: dict[str, Any]) -> None:
+    with _TRACE_LOCK:
+        bag = _JOB_TRACES.get(trace_key)
+        if bag:
+            bag["tool_calls"].append(tool_entry)
+
+
+def _trace_snapshot(trace_key: str) -> dict[str, Any] | None:
+    with _TRACE_LOCK:
+        bag = _JOB_TRACES.get(trace_key)
+        if not bag:
+            return None
+        return {
+            "phase_id": bag["phase_id"],
+            "phase_label": bag["phase_label"],
+            "mode": bag["mode"],
+            "steps": [dict(s) for s in bag["steps"]],
+            "tool_calls": [dict(t) for t in bag["tool_calls"]],
+            "error": bag.get("error"),
+        }
+
+
 def run_job(scene_id, token, progress, cancelled):
     spec = json.loads(token)
+    trace_key = token
 
     def advance(stage, percent):
         if cancelled():
             raise DiagnosisCancelled()
-        progress(DiagnosisProgress(stage=stage, percent=percent))
+        # Upstream DiagnosisProgress supports standard stage names; map custom stages cleanly
+        upstream_stage = {
+            "stl_monitoring": "alignment",
+            "skill_analysis": "evidence",
+            "agent_reasoning": "narrative",
+        }.get(stage, stage)
+        progress(DiagnosisProgress(stage=upstream_stage, percent=percent))
 
     advance("validation", 1)
     if spec.get("op") == "import":
@@ -124,18 +317,180 @@ def run_job(scene_id, token, progress, cancelled):
         except InterruptedError as exc:
             raise DiagnosisCancelled() from exc
         return {"imported": True, "scene_id": result["id"]}
+
+    mode = spec.get("mode", "offline")
+    _trace_init(trace_key, mode)
+
+    # Step 1: Data validation
+    t_step = time.perf_counter()
+    _trace_update_step(trace_key, "validation", "running", "核验日志元数据与可用话题")
     meta = store.metadata(scene_id)
-    start, end = spec["start_s"], spec["end_s"]
-    advance("alignment", 10)
-    analysis = store.analyze(scene_id, start, end, spec["target_id"])
-    advance("evidence", 75)
-    report = diagnosis.make_report(meta, analysis, start, end, spec["target_id"])
-    if spec["mode"] == "model":
-        advance("narrative", 84)
-        report["model_review"] = diagnosis.model_review(report, MODEL)
-        if report["model_review"]["status"] == "completed":
-            report["mode"] = "model"
-    advance("report", 98)
+    start, end = float(spec["start_s"]), float(spec["end_s"])
+    target_id = spec.get("target_id")
+    sys_settings = model_configs.get_system_settings()
+    has_sqlite = store._file(scene_id).is_file()
+    ego_geo = store.get_scene_geometry(scene_id, sys_settings) if has_sqlite else None
+    _trace_update_step(
+        trace_key,
+        "validation",
+        "done",
+        meta.get("completeness") or f"时长 {meta.get('duration_s', 0):.1f}s",
+        int((time.perf_counter() - t_step) * 1000),
+    )
+
+    # Step 2: Window alignment + Live STL monitoring
+    advance("stl_monitoring", 16)
+    t_step = time.perf_counter()
+    _trace_update_step(trace_key, "stl_monitoring", "running", "执行实时定量 STL 安全规约监测")
+    analysis = store.analyze(scene_id, start, end, target_id, ego_geometry=ego_geo) if has_sqlite else store.analyze(scene_id, start, end, target_id)
+    if cancelled():
+        raise DiagnosisCancelled()
+
+    stl_result: dict[str, Any] = {
+        "engine": "hint-stl-live-v1",
+        "applicable": False,
+        "rules": [],
+        "violations": [],
+        "violation_interval": None,
+        "map_available": False,
+    }
+    if has_sqlite:
+        env = store.environment(scene_id)
+        map_data = env.get("map")
+        with store._connection(scene_id) as db:
+            stl_result = run_live_stl_monitor(
+                db, meta, start, end, ego_geometry=ego_geo, map_data=map_data
+            )
+    viol_cnt = len(stl_result.get("violations") or [])
+    _trace_update_step(
+        trace_key,
+        "stl_monitoring",
+        "done",
+        f"评估 {len([r for r in stl_result.get('rules', []) if r.get('applicable')])} 项适用规约，检出 {viol_cnt} 项违反",
+        int((time.perf_counter() - t_step) * 1000),
+    )
+
+    # Step 3: Execute all 6 HINT Diagnostic Skills
+    advance("skill_analysis", 44)
+    t_step = time.perf_counter()
+    _trace_update_step(trace_key, "skill_analysis", "running", "运行 6 项 HINT 诊断 Skills 与反误归因门控")
+    skill_bundle: dict[str, Any] = {
+        "skills": [],
+        "findings": [],
+        "ranked_candidates": [],
+        "gates_triggered": [],
+    }
+    if has_sqlite:
+        with store._connection(scene_id) as db:
+            skill_bundle = run_all_hint_skills(
+                db,
+                meta,
+                start,
+                end,
+                target_id=target_id,
+                stl_result=stl_result,
+                settings=sys_settings,
+            )
+    if cancelled():
+        raise DiagnosisCancelled()
+    _trace_update_step(
+        trace_key,
+        "skill_analysis",
+        "done",
+        f"检出 {len(skill_bundle['findings'])} 项模块异常，触发 {len(skill_bundle['gates_triggered'])} 项门控",
+        int((time.perf_counter() - t_step) * 1000),
+    )
+
+    # Step 4: Grounded evidence synthesis
+    advance("evidence", 66)
+    t_step = time.perf_counter()
+    _trace_update_step(trace_key, "evidence", "running", "构建带消息序号与时间戳的可回放证据链")
+    evidence = diagnosis.build_grounded_evidence(analysis, stl_result, skill_bundle, start, end)
+    _trace_update_step(
+        trace_key,
+        "evidence",
+        "done",
+        f"生成 {len(evidence)} 条可回放证据",
+        int((time.perf_counter() - t_step) * 1000),
+    )
+
+    # Step 5 (Agent mode only): Real OpenAI-compatible Tool-Calling HINT Agent
+    agent_result = None
+    if mode in ("agent", "model"):
+        advance("agent_reasoning", 74)
+        t_step = time.perf_counter()
+        creds = _resolve_active_credentials(spec.get("profile_id"))
+        if not creds:
+            _trace_update_step(trace_key, "agent_reasoning", "failed", "未配置可用的模型 API")
+            raise RuntimeError("未配置可用的大模型 API，请先在「模型配置」中保存并测试连接。")
+        _trace_update_step(
+            trace_key,
+            "agent_reasoning",
+            "running",
+            f"正在调用 {creds['provider']} / {creds['model']} 执行工具核验与根因推理",
+        )
+        try:
+            with store._connection(scene_id) as db:
+                agent_result = run_hint_agent(
+                    db=db,
+                    info=meta,
+                    start_s=start,
+                    end_s=end,
+                    target_id=target_id,
+                    stl_result=stl_result,
+                    skill_bundle=skill_bundle,
+                    evidence_list=evidence,
+                    credentials=creds,
+                    config_store=model_configs,
+                    settings=sys_settings,
+                    cancelled=cancelled,
+                    on_trace=lambda entry: _trace_add_tool(trace_key, entry),
+                )
+        except InterruptedError as exc:
+            _trace_update_step(trace_key, "agent_reasoning", "failed", "用户已取消诊断")
+            raise DiagnosisCancelled() from exc
+        except AgentDiagnosisError as exc:
+            _trace_set_error(trace_key, exc.message)
+            _trace_update_step(
+                trace_key,
+                "agent_reasoning",
+                "failed",
+                exc.message,
+                int((time.perf_counter() - t_step) * 1000),
+            )
+            raise RuntimeError(exc.message) from exc
+        _trace_update_step(
+            trace_key,
+            "agent_reasoning",
+            "done",
+            f"完成 {len(agent_result['tool_calls'])} 次工具调用，定位：{agent_result.get('root_cause_module') or '证据不足'}",
+            int((time.perf_counter() - t_step) * 1000),
+        )
+
+    # Step 6: Report generation
+    advance("report", 95)
+    t_step = time.perf_counter()
+    _trace_update_step(trace_key, "report", "running", "汇总结论与证据并写入本机档案")
+    trace_snap = _trace_snapshot(trace_key)
+    report = diagnosis.make_hint_report(
+        meta,
+        analysis,
+        stl_result,
+        skill_bundle,
+        evidence,
+        start,
+        end,
+        target_id,
+        agent_result=agent_result,
+        execution_steps=(trace_snap["steps"] if trace_snap else []),
+    )
+    _trace_update_step(
+        trace_key,
+        "report",
+        "done",
+        "诊断报告已归档",
+        int((time.perf_counter() - t_step) * 1000),
+    )
     return report
 
 
@@ -157,7 +512,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?",
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["content-type"],
 )
 
@@ -195,10 +550,30 @@ class LocalBrowserOnly:
 app.add_middleware(LocalBrowserOnly)
 
 
+def _data_paths() -> dict[str, str]:
+    return {
+        "apollo_cache_dir": str(store.cache),
+        "reports_db": str(reports.path),
+        "model_config_db": str(model_configs.db_path),
+        "uploads_dir": str(UPLOADS),
+    }
+
+
 def apollo_scene(scene_id):
     try:
         meta = store.metadata(scene_id)
-        return {**meta, **scene_catalog_profile(meta, store.catalog().get(scene_id), scene_id)}
+        sys_settings = model_configs.get_system_settings()
+        geo = store.get_scene_geometry(scene_id, sys_settings)
+        return {
+            **meta,
+            **scene_catalog_profile(
+                meta,
+                store.catalog().get(scene_id),
+                scene_id,
+                portable_map_exists=store.has_portable_map(scene_id),
+            ),
+            "ego_geometry": geo,
+        }
     except (KeyError, ValueError):
         raise HTTPException(404, "未找到该 Apollo 场景。")
 
@@ -206,6 +581,7 @@ def apollo_scene(scene_id):
 def catalog():
     apollo = []
     frozen_catalog = store.catalog()
+    report_stats = reports.summary_by_scene()
     for row in store.list_scenes():
         keys = (
             "id",
@@ -220,29 +596,149 @@ def catalog():
             "filename",
             "size_bytes",
             "targets",
+            "record_revision",
         )
-        profile = scene_catalog_profile(row, frozen_catalog.get(row["id"]))
+        sid = row["id"]
+        profile = scene_catalog_profile(
+            row,
+            frozen_catalog.get(sid),
+            sid,
+            portable_map_exists=store.has_portable_map(sid),
+        )
+        stat = report_stats.get(sid) or {}
         apollo.append(
             {
                 **{k: row[k] for k in keys if k in row},
                 **profile,
                 "integrity": "partial" if row.get("missing_topics") else "complete",
+                "diagnosis_count": stat.get("report_count", 0),
+                "latest_report_mode": stat.get("latest_mode"),
+                "latest_report_at": stat.get("latest_at"),
             }
         )
-    road_rows = [
-        {
-            **r,
-            "display_name": r["name"],
-            "category": "real_road",
-        }
-        for r in nuscenes.scenes(PUBLIC)
-    ]
+    road_rows = []
+    for r in nuscenes.scenes(PUBLIC):
+        stat = report_stats.get(r["id"]) or {}
+        road_rows.append(
+            {
+                **r,
+                "display_name": r["name"],
+                "category": "real_road",
+                "diagnosis_count": stat.get("report_count", 0),
+                "latest_report_mode": stat.get("latest_mode"),
+                "latest_report_at": stat.get("latest_at"),
+            }
+        )
     return road_rows + apollo
+
+
+# ---------------------------------------------------------------------------
+# Visual Model API Configuration Center & System Settings Endpoints
+# ---------------------------------------------------------------------------
 
 
 @app.get("/api/v1/settings")
 def settings():
-    return {"model_enabled": bool(MODEL_ENABLED and original.has_model_credentials())}
+    snap = model_configs.status_snapshot(data_paths=_data_paths())
+    has_legacy = bool(MODEL_ENABLED and all(MODEL))
+    return {
+        "model_enabled": bool(snap["model_enabled"] or has_legacy),
+        "model_status": snap["status"],
+        "model_status_label": snap["status_label"],
+        "active_profile": snap["active_profile"],
+        "system_settings": snap["system_settings"],
+        "software_version": snap["software_version"],
+    }
+
+
+@app.get("/api/v1/model-config")
+def get_model_config():
+    return model_configs.status_snapshot(data_paths=_data_paths())
+
+
+@app.post("/api/v1/model-config/profiles", status_code=201)
+def create_model_profile(req: ProfileCreateRequest):
+    try:
+        profile = model_configs.create_profile(**req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    sync_upstream_model()
+    return {
+        "profile": profile,
+        "snapshot": model_configs.status_snapshot(data_paths=_data_paths()),
+    }
+
+
+@app.put("/api/v1/model-config/profiles/{profile_id}")
+def update_model_profile(profile_id: str, req: ProfileUpdateRequest):
+    try:
+        profile = model_configs.update_profile(profile_id, **req.model_dump())
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    sync_upstream_model()
+    return {
+        "profile": profile,
+        "snapshot": model_configs.status_snapshot(data_paths=_data_paths()),
+    }
+
+
+@app.post("/api/v1/model-config/profiles/{profile_id}/activate")
+def activate_model_profile(profile_id: str):
+    try:
+        profile = model_configs.activate_profile(profile_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+    sync_upstream_model()
+    return {
+        "profile": profile,
+        "snapshot": model_configs.status_snapshot(data_paths=_data_paths()),
+    }
+
+
+@app.delete("/api/v1/model-config/profiles/{profile_id}")
+def delete_model_profile(profile_id: str):
+    try:
+        model_configs.delete_profile(profile_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+    sync_upstream_model()
+    return {"deleted": True, "snapshot": model_configs.status_snapshot(data_paths=_data_paths())}
+
+
+@app.post("/api/v1/model-config/test")
+async def test_model_connection(req: ConnectionTestRequest):
+    try:
+        result = await run_in_threadpool(lambda: model_configs.test_connection(**req.model_dump()))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return {
+        **result,
+        "snapshot": model_configs.status_snapshot(data_paths=_data_paths()),
+    }
+
+
+@app.get("/api/v1/model-config/usage")
+def get_model_usage(limit: int = Query(default=40, ge=1, le=200)):
+    return model_configs.usage_summary(limit=limit)
+
+
+@app.put("/api/v1/system-settings")
+def update_system_settings(req: SystemSettingsRequest):
+    updates = {k: v for k, v in req.model_dump(exclude_unset=True).items()}
+    try:
+        updated = model_configs.update_system_settings(updates)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return {"system_settings": updated}
+
+
+# ---------------------------------------------------------------------------
+# Unified Scenes, Replay, Analysis, Map/Geometry Extension, Import & Diagnosis
+# ---------------------------------------------------------------------------
 
 
 @app.get("/api/v1/scenes")
@@ -268,10 +764,45 @@ def scene_environment(scene_id: str):
         raise HTTPException(422, str(exc))
 
 
+@app.put("/api/v1/scenes/{scene_id}/geometry")
+def set_scene_geometry(scene_id: str, req: SceneGeometryRequest):
+    try:
+        geo = store.save_scene_geometry(scene_id, req.length, req.width, req.rear_axle_offset)
+    except KeyError:
+        raise HTTPException(404, "未找到该场景。")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return {"scene_id": scene_id, "ego_geometry": geo}
+
+
+@app.post("/api/v1/scenes/{scene_id}/map")
+async def upload_scene_map(
+    scene_id: str,
+    request: Request,
+    map_name: str = Query(default="custom_hd_map", min_length=1, max_length=64),
+):
+    raw = await request.body()
+    if len(raw) > 80 * 1024 * 1024:
+        raise HTTPException(413, "地图 JSON 超过 80 MB 限制。")
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+        extracted = await run_in_threadpool(store.save_scene_map, scene_id, parsed, map_name)
+    except KeyError:
+        raise HTTPException(404, "未找到该场景。")
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise HTTPException(422, str(exc))
+    return {
+        "scene_id": scene_id,
+        "map_available": extracted["available"],
+        "lane_count": len(extracted.get("lanes") or []),
+    }
+
+
 @app.get("/api/v1/scenes/{scene_id}/frame")
 def frame(scene_id: str, t_s: float = Query(ge=0, allow_inf_nan=False)):
     try:
-        return store.frame(scene_id, t_s)
+        geo = store.get_scene_geometry(scene_id, model_configs.get_system_settings())
+        return store.frame(scene_id, t_s, ego_geometry=geo)
     except KeyError:
         raise HTTPException(404, "未找到该场景。")
     except ValueError as exc:
@@ -286,7 +817,8 @@ def analyze(
     target_id: int | None = None,
 ):
     try:
-        return store.analyze(scene_id, start_s, end_s, target_id)
+        geo = store.get_scene_geometry(scene_id, model_configs.get_system_settings())
+        return store.analyze(scene_id, start_s, end_s, target_id, ego_geometry=geo)
     except KeyError:
         raise HTTPException(404, "未找到该场景。")
     except ValueError as exc:
@@ -297,22 +829,47 @@ def snapshot(record):
     if not record:
         raise HTTPException(404, "任务不存在或已退出最近任务列表。")
     raw = record.public_snapshot()
-    return {k: raw[k] for k in ("jobId", "sceneKey", "stage", "percent", "report", "error")}
+    out = {k: raw[k] for k in ("jobId", "sceneKey", "stage", "percent", "report", "error")}
+    trace_token = _JOB_TOKEN_BY_ID.get(out["jobId"])
+    trace = _trace_snapshot(trace_token) if trace_token else None
+    if trace:
+        out["phaseLabel"] = (
+            PHASE_LABELS.get(out["stage"], trace["phase_label"])
+            if out["stage"] in ("complete", "failed", "cancelled")
+            else trace["phase_label"]
+        )
+        out["steps"] = trace["steps"]
+        out["toolCalls"] = trace["tool_calls"]
+        out["mode"] = trace["mode"]
+        if out["stage"] == "failed" and trace.get("error"):
+            out["error"] = trace["error"]
+    else:
+        out["phaseLabel"] = PHASE_LABELS.get(out["stage"], out["stage"])
+        out["steps"] = []
+        out["toolCalls"] = []
+    return out
 
 
 @app.post("/api/v1/scenes/{scene_id}/diagnoses", status_code=202)
 def diagnose(scene_id: str, req: DiagnosisRequest):
     meta = apollo_scene(scene_id)
-    if req.mode == "model" and not settings()["model_enabled"]:
-        raise HTTPException(409, "尚未显式启用后端模型。")
+    if req.mode in ("agent", "model") and not _resolve_active_credentials(req.profile_id):
+        raise HTTPException(409, "尚未配置可用的大模型 API，请先在「模型配置」中添加并保存模型。")
     end = meta["duration_s"] if req.end_s is None else req.end_s
     if not req.start_s <= end <= meta["duration_s"] + 1e-9:
         raise HTTPException(422, "所选诊断窗口超出场景范围。")
     if req.target_id is not None and req.target_id not in meta["targets"]:
         raise HTTPException(422, "目标不在场景中。")
     spec = req.model_dump()
-    spec.update(end_s=end)
-    return snapshot(jobs.create(scene_id, json.dumps(spec, sort_keys=True), force=True))
+    spec.update(end_s=end, run_nonce=time.time_ns())
+    token = json.dumps(spec, sort_keys=True)
+    record = jobs.create(scene_id, token, force=True)
+    with _TRACE_LOCK:
+        if len(_JOB_TOKEN_BY_ID) > 120:
+            for k in list(_JOB_TOKEN_BY_ID.keys())[:40]:
+                _JOB_TOKEN_BY_ID.pop(k, None)
+        _JOB_TOKEN_BY_ID[record.job_id] = token
+    return snapshot(record)
 
 
 @app.post("/api/v1/imports", status_code=202)

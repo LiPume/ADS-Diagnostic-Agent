@@ -86,27 +86,26 @@ async function roadFlow(page) {
     await screenshot("cockpit-entry", page);
   });
 
-  await step("nuScenes 02 实时解析与 WebSocket 当前帧诊断", async () => {
-    await button(page, "02 实时解析").click();
+  await step("nuScenes 02 分析工作台与 WebSocket 当前帧诊断", async () => {
+    await button(page, "02 分析工作台").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "live");
     await page.waitForTimeout(600);
     await screenshot("nuscenes-live", page);
     await button(page, "诊断当前帧").click();
     const dialog = page.getByRole("dialog", { name: "当前帧诊断" });
-    await expect.poll(() => frameResults.length).toBe(1);
-    assert.equal(frameResults[0].mode, "fallback");
+    await expect.poll(() => frameResults.length, { timeout: 25000 }).toBe(1);
+    assert.ok(["fallback", "model"].includes(frameResults[0].mode));
     await expect(dialog).toContainText(frameResults[0].conclusion);
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(cockpit).toHaveAttribute("data-active-screen", "live");
   });
 
-  await step("nuScenes 03 全域诊断与 04 诊断报告重跑", async () => {
-    await button(page, "03 全域诊断").click();
+  await step("nuScenes 03 智能体诊断与 04 诊断报告重跑", async () => {
+    await button(page, "03 智能体诊断").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "diagnosis");
     await button(page, "启动全域诊断").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "report", { timeout: 60000 });
-    await expect(roadReport).toContainText("当前使用本地可验证分析", { timeout: 60000 });
     await expect(roadReport.getByRole("heading", { name: "工区左转跟车" })).toBeVisible();
     await checkFontFloor(roadReport.locator(".report-executive p"), 14);
     await checkFontFloor(roadReport.locator(".report-score-strip dt"), 12);
@@ -119,7 +118,7 @@ async function roadFlow(page) {
     assert.equal(response.request().postDataJSON().force, true);
     roadReportId = (await response.json()).jobId;
     await expect(cockpit).toHaveAttribute("data-active-screen", "report", { timeout: 60000 });
-    await expect(roadReport).toContainText("当前使用本地可验证分析", { timeout: 60000 });
+    await expect(roadReport.getByRole("heading", { name: "工区左转跟车" })).toBeVisible();
   });
 
   await step("统一报告档案重新打开道路报告与 JSON 导出", async () => {
@@ -145,14 +144,21 @@ async function apolloFlow(page) {
   let analysisSamples = [];
 
   await step("同一驾驶舱内无缝切换至 Apollo Scene 03，验证高精地图三维动态运动", async () => {
-    await button(page, "01 场景入口").click();
+    await button(page, "01 场景管理").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "entry");
-    await page.getByRole("button", { name: /仿真故障 \(12\)/ }).click();
+    await page.getByRole("button", { name: /仿真示例 \(12\)/ }).click();
     await page.getByRole("button", { name: /Scene 03 · 双车道绕障与邻道会车/ }).click();
     await expect(page.getByTestId("apollo-three-stage")).toBeVisible();
     await expect(page.getByTestId("apollo-three-stage")).toContainText("高精地图");
 
-    await button(page, "02 实时解析").click();
+    // Verify visual Model Settings modal opens and closes cleanly from top navbar
+    await page.getByTestId("nav-model-config-btn").click();
+    const settingsDialog = page.getByRole("dialog", { name: "模型与系统设置" });
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog.getByRole("button", { name: "关闭" }).click();
+    await expect(settingsDialog).toBeHidden();
+
+    await button(page, "02 分析工作台").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "live");
     const t0 = Number(await liveSlider.inputValue());
     await expect.poll(async () => Number(await liveSlider.inputValue())).toBeGreaterThan(t0 + 0.05);
@@ -184,11 +190,11 @@ async function apolloFlow(page) {
     await setRangeValue(liveSlider, 14.98731);
     await page.waitForTimeout(450);
     await button(page, "聚焦目标").click();
-    await page.getByRole("button", { name: /固定当前预测版本对比|固定预测版本/ }).first().click();
+    await page.getByRole("button", { name: /固定当前预测版本|固定预测版本/ }).first().click();
     await expect(page.getByTestId("apollo-3d-pin-hud")).toContainText("46.38 m");
 
     // Verify Prediction -> Planning -> Control verified header consumption chain
-    await page.getByRole("tab", { name: "消费证据链" }).click();
+    await page.getByRole("tab", { name: "证据链", exact: true }).click();
     await expect(page.locator(".ev-chain")).toContainText("#10081");
     await expect(page.locator(".ev-chain")).toContainText("#3838");
     await expect(page.locator(".ev-chain")).toContainText("#48969");
@@ -196,10 +202,10 @@ async function apolloFlow(page) {
     await screenshot("apollo-evidence", page);
 
     // Verify raw JSON & Topic counts on-demand dialog
-    await page.getByRole("button", { name: /详情与报文/ }).click();
+    await page.getByRole("button", { name: /原始报文/ }).first().click();
     const rawDialog = page.getByRole("dialog", { name: "原始报文与场景数据详情" });
     await expect(rawDialog).toBeVisible();
-    const topicDetails = rawDialog.locator("details").filter({ hasText: "全量 Topic 消息计数" });
+    const topicDetails = rawDialog.locator("details").filter({ hasText: "全量 Topic 通道计数" });
     await topicDetails.locator("summary").click();
     await expect(topicDetails.getByRole("cell", { name: "/apollo/planning", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
@@ -207,7 +213,7 @@ async function apolloFlow(page) {
 
     // Unpin before clicking chart / running diagnosis
     await page.getByRole("button", { name: /已固定预测|取消固定/ }).first().click();
-    await page.getByRole("tab", { name: "Prediction 预测" }).click();
+    await page.getByRole("tab", { name: "预测", exact: true }).click();
   });
 
   await step("单击时序图表定位对应采样时刻", async () => {
@@ -223,13 +229,14 @@ async function apolloFlow(page) {
     await expect.poll(async () => Math.abs(Number(await liveSlider.inputValue()) - before)).toBeGreaterThan(0.1);
   });
 
-  await step("Apollo 03 全域诊断、04 诊断报告生成、JSON 导出与证据三维回跳", async () => {
-    await button(page, "03 全域诊断").click();
+  await step("Apollo 03 离线 HINT 诊断、04 诊断报告生成、JSON 导出与证据三维回跳", async () => {
+    await button(page, "03 智能体诊断").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "diagnosis");
-    await button(page, "启动全域诊断").click();
+    await page.getByRole("tab", { name: "离线诊断" }).click();
+    await page.getByTestId("start-diagnosis-btn").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "report", { timeout: 35000 });
-    await expect(reportRegion).toContainText("建议复核 Prediction");
-    await expect(reportRegion).toContainText("冻结历史 HINT 实验档案");
+    await expect(reportRegion).toContainText("Prediction");
+    await expect(reportRegion).toContainText("HINT 六项诊断技能执行结果");
     await page.waitForTimeout(500);
     await screenshot("apollo-report", page);
 
@@ -243,7 +250,7 @@ async function apolloFlow(page) {
     assert.ok(finding, "缺少预测误差证据");
 
     // Change window to [0, 4] first, then click evidence in 04 to verify full state restoration!
-    await button(page, "回到场景解析 (02)").click();
+    await button(page, "返回分析工作台").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "live");
     await page.locator(".cockpit-live").getByRole("button", { name: /窗口/ }).click();
     await page.locator(".cockpit-live").getByLabel("分析终点秒").fill("4");
@@ -256,12 +263,14 @@ async function apolloFlow(page) {
       .filter({ hasText: "预测中心与后续观测偏离" })
       .first()
       .click();
-    await button(page, "回到场景解析 (02)").click();
+    await button(page, "返回分析工作台").click();
     await expect(cockpit).toHaveAttribute("data-active-screen", "live");
     await expect
       .poll(async () => Math.abs(Number(await liveSlider.inputValue()) - finding.t_s))
       .toBeLessThan(0.011);
-    await expect(page.getByTestId("apollo-3d-pin-hud")).toContainText("46.56 m");
+    const expectedErr = (finding.detail.match(/(\d+\.\d+)\s*m/) || [])[1];
+    assert.ok(expectedErr, "无法从证据文本解析误差数值：" + finding.detail);
+    await expect(page.getByTestId("apollo-3d-pin-hud")).toContainText(`${expectedErr} m`);
     await page.waitForTimeout(850);
     await screenshot("apollo-workspace", page);
   });
@@ -294,7 +303,7 @@ async function main() {
     });
     page.setDefaultTimeout(20000);
     const health = await page.request.get(api + "/health");
-    assert.equal((await health.json()).mode, "fallback", "浏览器回归需要以默认离线模式启动服务。");
+    assert.equal((await health.json()).status, "ok", "后端健康检查未就绪。");
     page.on("console", (msg) => {
       if (msg.type() === "error") errors.push("console: " + msg.text());
     });

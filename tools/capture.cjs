@@ -41,7 +41,7 @@ async function main() {
     // 1. Open Apollo Scene 03 directly in unified cockpit
     await page.goto(port + "/?cockpit=1&source=apollo&scene=scene03");
     await expect(page.getByTestId("apollo-three-stage")).toBeVisible();
-    await btn("02 实时解析").click();
+    await btn("02 分析工作台").click();
     await expect(page.locator(".cockpit-experience")).toHaveAttribute("data-active-screen", "live");
     await page.waitForTimeout(700);
 
@@ -51,7 +51,7 @@ async function main() {
     await page.getByTestId("apollo-3d-actor-strip").getByRole("button", { name: "#428" }).click();
     await page.waitForTimeout(500);
     await btn("聚焦目标").click();
-    await page.getByRole("button", { name: /固定当前预测版本对比|固定预测版本/ }).first().click();
+    await page.getByRole("button", { name: /固定当前预测版本|固定预测版本/ }).first().click();
     await page.waitForTimeout(450);
 
     // 01-apollo-replay.png & 02-prediction.png
@@ -59,15 +59,15 @@ async function main() {
     await page.locator(".cockpit-evidence-stack").screenshot({ path: path.join(out, "02-prediction.png") });
 
     // 03-receipts.png (Prediction -> Planning -> Control chain)
-    await page.getByRole("tab", { name: "消费证据链" }).click();
+    await page.getByRole("tab", { name: "证据链", exact: true }).click();
     await page.waitForTimeout(350);
     await page.locator(".cockpit-evidence-stack").screenshot({ path: path.join(out, "03-receipts.png") });
 
     // 04-source.png (Raw details & Topic counts modal)
-    await page.getByRole("button", { name: /详情与报文/ }).click();
+    await page.getByRole("button", { name: /原始报文/ }).first().click();
     const rawDialog = page.getByRole("dialog", { name: "原始报文与场景数据详情" });
     await expect(rawDialog).toBeVisible();
-    const topicDetails = rawDialog.locator("details").filter({ hasText: "全量 Topic 消息计数" });
+    const topicDetails = rawDialog.locator("details").filter({ hasText: "全量 Topic 通道计数" });
     await topicDetails.locator("summary").click();
     await expect(topicDetails.getByRole("cell", { name: "/apollo/planning", exact: true })).toBeVisible();
     await rawDialog.screenshot({ path: path.join(out, "04-source.png") });
@@ -76,8 +76,9 @@ async function main() {
 
     // Unpin & run diagnosis -> 05-report.png & scene03-report.json
     await page.getByRole("button", { name: /已固定预测|取消固定/ }).first().click();
-    await btn("03 全域诊断").click();
-    await btn("启动全域诊断").click();
+    await btn("03 智能体诊断").click();
+    await page.getByRole("tab", { name: "离线诊断" }).click();
+    await page.getByTestId("start-diagnosis-btn").click();
     await expect(page.locator(".cockpit-experience")).toHaveAttribute(
       "data-active-screen",
       "report",
@@ -105,13 +106,13 @@ async function main() {
       .filter({ hasText: "预测中心与后续观测偏离" })
       .first()
       .click();
-    await btn("回到场景解析 (02)").click();
+    await btn("返回分析工作台").click();
     await expect(page.locator(".cockpit-experience")).toHaveAttribute("data-active-screen", "live");
     const seek = Number(await slider.inputValue());
     if (Math.abs(seek - finding.t_s) > 0.011) throw new Error("证据与回放游标不一致");
 
     // 2. Switch inside unified SceneEntryScreen to nuScenes -> 06-nuscenes.png
-    await btn("01 场景入口").click();
+    await btn("01 场景管理").click();
     await page.getByRole("button", { name: /真实道路 \(10\)/ }).click();
     await page.getByRole("button", { name: /工区左转跟车/ }).click();
     const video = page.getByTestId("cockpit-scene-video-entry");
@@ -119,6 +120,14 @@ async function main() {
     await expect.poll(() => video.evaluate((v) => v.videoWidth)).toBeGreaterThan(0);
     await page.waitForTimeout(600);
     await page.screenshot({ path: path.join(out, "06-nuscenes.png") });
+
+    // 3. Model settings modal screenshot -> 07-model-settings.png
+    await page.getByTestId("nav-model-config-btn").click();
+    const settingsModal = page.getByRole("dialog", { name: "模型与系统设置" });
+    await expect(settingsModal).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(out, "07-model-settings.png") });
+    await settingsModal.getByRole("button", { name: "关闭" }).click();
 
     if (exceptions.length) throw new Error(exceptions.join("\n"));
     console.log(

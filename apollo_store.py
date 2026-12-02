@@ -17,14 +17,16 @@ import zlib
 from collections import Counter
 from pathlib import Path
 
-from apollo_decode import TOPICS, field, header_bytes, project
+from apollo_decode import EXTRA_TOPICS, TOPICS, field, header_bytes, project
 
-VERSION = 4
+VERSION = 5
 BASE = Path(__file__).resolve().parent
 NS = 1_000_000_000
 KINDS = {topic: kind for kind, topic in TOPICS.items()}
+ALL_KINDS = {**KINDS, **{topic: kind for kind, topic in EXTRA_TOPICS.items()}}
 INPUT_KIND = {"control": ("planning", "debug.input_debug.trajectory_header"),
               "planning": ("prediction", "debug.planning_data.prediction_header")}
+BENCHMARK_EGO_GEOMETRY = {"length": 4.7, "width": 2.06, "rear_axle_offset": 2.697298 / 2, "source": "benchmark_vehicle_spec"}
 
 
 def digest(path):
@@ -179,14 +181,16 @@ class ApolloStore:
             total = sum(topics.get(t, 0) for t in KINDS)
             if not total or end < start:
                 raise ValueError("Record 没有可读取的 Apollo 回放话题")
-            for i, (topic, m, ns) in enumerate(reader.read_messages(list(KINDS))):
+            read_topics = [t for t in ALL_KINDS if topics.get(t, 0) > 0]
+            for i, (topic, m, ns) in enumerate(reader.read_messages(read_topics)):
                 if i % 250 == 0:
                     if cancel and cancel():
                         raise InterruptedError("导入已取消")
                     if progress:
-                        progress(min(.96, i / total * .96))
-                kind = KINDS[topic]
-                counts[topic] += 1
+                        progress(min(.96, i / max(1, total) * .96))
+                kind = ALL_KINDS[topic]
+                if topic in KINDS:
+                    counts[topic] += 1
                 seq, stamp = field(m, "header.sequence_num"), field(m, "header.timestamp_sec")
                 data = project(kind, m)
                 header = header_bytes(m, "header") if kind in ("prediction", "planning") else None
@@ -268,20 +272,115 @@ class ApolloStore:
                     db.execute("insert into clearance values(?,?,?,?,?)", (428,ns,*values))
         return stl
 
-    def frame(self, scene_id, t_s):
+    def has_portable_map(self, scene_id: str) -> bool:
+        return (self.cache / "maps" / f"{scene_id}.json").is_file()
+
+    def _config_file(self, scene_id: str) -> Path:
+        self._file(scene_id)
+        return self.cache / f"{scene_id}.config.json"
+
+    def get_scene_geometry(self, scene_id: str, system_settings: dict | None = None) -> dict | None:
+        cfg_file = self._config_file(scene_id)
+        if cfg_file.is_file():
+            try:
+                cfg = load_json(cfg_file)
+                geo = cfg.get("ego_geometry")
+                if isinstance(geo, dict) and geo.get("length") and geo.get("width"):
+                    return {
+                        "length": float(geo["length"]),
+                        "width": float(geo["width"]),
+                        "rear_axle_offset": float(geo.get("rear_axle_offset") or 0.0),
+                        "source": "scene_config",
+                    }
+            except (OSError, ValueError, TypeError):
+                pass
+        meta = self.metadata(scene_id)
+        if meta.get("record_revision") == "hint-canonical-v3":
+            return dict(BENCHMARK_EGO_GEOMETRY)
+        if system_settings:
+            length = system_settings.get("default_ego_length_m")
+            width = system_settings.get("default_ego_width_m")
+            offset = system_settings.get("default_ego_rear_axle_offset_m")
+            if length and width:
+                return {
+                    "length": float(length),
+                    "width": float(width),
+                    "rear_axle_offset": float(offset or 0.0),
+                    "source": "system_settings",
+                }
+        return None
+
+    def save_scene_geometry(
+        self, scene_id: str, length: float | None, width: float | None, rear_axle_offset: float | None = 0.0
+    ) -> dict | None:
+        self.metadata(scene_id)
+        cfg_file = self._config_file(scene_id)
+        cfg = load_json(cfg_file) if cfg_file.is_file() else {}
+        if length is None or width is None:
+            cfg.pop("ego_geometry", None)
+            if cfg:
+                cfg_file.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+            else:
+                cfg_file.unlink(missing_ok=True)
+            return None
+        if not (0.5 <= float(length) <= 25.0 and 0.5 <= float(width) <= 25.0):
+            raise ValueError("车身长宽须在 0.5 至 25.0 米之间。")
+        offset_val = float(rear_axle_offset or 0.0)
+        if not -3.0 <= offset_val <= 5.0:
+            raise ValueError("后轴偏置须在 -3.0 至 5.0 米之间。")
+        geo = {
+            "length": round(float(length), 4),
+            "width": round(float(width), 4),
+            "rear_axle_offset": round(offset_val, 4),
+            "source": "scene_config",
+        }
+        cfg["ego_geometry"] = geo
+        cfg_file.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        return geo
+
+    def save_scene_map(self, scene_id: str, raw_map: dict, map_name: str = "custom_hd_map") -> dict:
+        from apollo_environment import extract_local_map
+
+        if not isinstance(raw_map, dict) or not raw_map.get("lane"):
+            raise ValueError("高精地图 JSON 须包含有效的 lane 车道数组。")
+        env = self.environment(scene_id)
+        bounds_obj = env.get("bounds") or {}
+        bounds = (
+            float(bounds_obj.get("min_x", -200.0)),
+            float(bounds_obj.get("min_y", -200.0)),
+            float(bounds_obj.get("max_x", 200.0)),
+            float(bounds_obj.get("max_y", 200.0)),
+        )
+        extracted = extract_local_map(raw_map, map_name, bounds)
+        if not extracted.get("available"):
+            raise ValueError("上传地图在当前日志轨迹附近（±220m）未匹配到有效车道。")
+        maps_dir = self.cache / "maps"
+        maps_dir.mkdir(parents=True, exist_ok=True)
+        (maps_dir / f"{scene_id}.json").write_text(
+            json.dumps(extracted, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        env_dir = self.cache / "env_v1"
+        if env_dir.is_dir():
+            for old in env_dir.glob(f"{scene_id}-*.json"):
+                old.unlink(missing_ok=True)
+        return extracted
+
+    def frame(self, scene_id, t_s, ego_geometry=None):
         from apollo_views import replay
         with self._connection(scene_id) as db:
             info = self._metadata(db)
             t_s = valid_time(t_s)
             if not 0 <= t_s <= info["duration_s"]:
                 raise ValueError("回放时间越界")
-            return replay(db,info,t_s)
+            geo = ego_geometry if ego_geometry is not None else self.get_scene_geometry(scene_id)
+            return replay(db, info, t_s, ego_geometry=geo)
 
     def environment(self, scene_id):
         from apollo_environment import build_environment
         return build_environment(self, scene_id)
 
-    def analyze(self, scene_id, start_s, end_s, target_id=None):
+    def analyze(self, scene_id, start_s, end_s, target_id=None, ego_geometry=None):
         from apollo_views import analyze_window
         with self._connection(scene_id) as db:
             info = self._metadata(db)
@@ -290,7 +389,15 @@ class ApolloStore:
                 raise ValueError("分析窗口越界或顺序无效")
             if target_id is not None and int(target_id) not in info["targets"]:
                 raise ValueError("目标不在场景中")
-            return analyze_window(db, info, start_s, end_s, int(target_id) if target_id is not None else None)
+            geo = ego_geometry if ego_geometry is not None else self.get_scene_geometry(scene_id)
+            return analyze_window(
+                db,
+                info,
+                start_s,
+                end_s,
+                int(target_id) if target_id is not None else None,
+                ego_geometry=geo,
+            )
 
 
 def main():
