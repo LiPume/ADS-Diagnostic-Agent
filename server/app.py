@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from apollo_environment import scene_catalog_profile
 from apollo_store import ApolloStore
 from . import diagnosis, nuscenes
 from .history import Reports, historical, now
@@ -196,13 +197,15 @@ app.add_middleware(LocalBrowserOnly)
 
 def apollo_scene(scene_id):
     try:
-        return store.metadata(scene_id)
+        meta = store.metadata(scene_id)
+        return {**meta, **scene_catalog_profile(meta, store.catalog().get(scene_id), scene_id)}
     except (KeyError, ValueError):
         raise HTTPException(404, "未找到该 Apollo 场景。")
 
 
 def catalog():
     apollo = []
+    frozen_catalog = store.catalog()
     for row in store.list_scenes():
         keys = (
             "id",
@@ -210,19 +213,31 @@ def catalog():
             "source",
             "ready",
             "duration_s",
+            "first_ego_s",
             "capabilities",
             "completeness",
             "missing_topics",
             "filename",
             "size_bytes",
+            "targets",
         )
+        profile = scene_catalog_profile(row, frozen_catalog.get(row["id"]))
         apollo.append(
             {
                 **{k: row[k] for k in keys if k in row},
+                **profile,
                 "integrity": "partial" if row.get("missing_topics") else "complete",
             }
         )
-    return nuscenes.scenes(PUBLIC) + apollo
+    road_rows = [
+        {
+            **r,
+            "display_name": r["name"],
+            "category": "real_road",
+        }
+        for r in nuscenes.scenes(PUBLIC)
+    ]
+    return road_rows + apollo
 
 
 @app.get("/api/v1/settings")
@@ -238,8 +253,19 @@ def list_scenes():
 @app.get("/api/v1/scenes/{scene_id}")
 def scene_info(scene_id: str):
     if scene_id in original.ALLOWED_SCENE_KEYS:
-        return next(r for r in nuscenes.scenes(PUBLIC) if r["id"] == scene_id)
+        row = next(r for r in nuscenes.scenes(PUBLIC) if r["id"] == scene_id)
+        return {**row, "display_name": row["name"], "category": "real_road"}
     return apollo_scene(scene_id)
+
+
+@app.get("/api/v1/scenes/{scene_id}/environment")
+def scene_environment(scene_id: str):
+    try:
+        return store.environment(scene_id)
+    except KeyError:
+        raise HTTPException(404, "未找到该场景。")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
 
 
 @app.get("/api/v1/scenes/{scene_id}/frame")

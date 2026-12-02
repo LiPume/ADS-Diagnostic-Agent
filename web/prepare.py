@@ -1,4 +1,6 @@
-"""Materialize the approved Autodrive checkout and the product extension locally."""
+"""Materialize the approved Autodrive checkout and the unified DriveGuard cockpit locally."""
+from __future__ import annotations
+
 import argparse
 import shutil
 import subprocess
@@ -9,10 +11,10 @@ REVISION = "50de09110f7636a1756923258289ee93bf5d4383"
 
 
 def insert(path: Path, anchor: str, replacement: str) -> None:
-    source = path.read_text()
+    source = path.read_text(encoding="utf-8")
     if source.count(anchor) != 1:
         raise ValueError(f"Unsupported frontend revision at {path.name}: {anchor!r}")
-    path.write_text(source.replace(anchor, replacement))
+    path.write_text(source.replace(anchor, replacement), encoding="utf-8")
 
 
 def prepare(upstream: Path, output: Path) -> None:
@@ -22,10 +24,20 @@ def prepare(upstream: Path, output: Path) -> None:
     local_root = (PRODUCT / ".local").resolve()
     if local_root not in output.parents:
         raise ValueError("Use a directory inside product-v1/.local for generated source")
-    revision = subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True).strip()
+    revision = subprocess.check_output(
+        ["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True
+    ).strip()
     if revision != REVISION:
         raise ValueError(f"Expected the tested Autodrive revision {REVISION}, found {revision}")
-    tracked = subprocess.check_output(["git", "-C", str(upstream), "ls-files", "-z", "--", "frontend"])
+
+    # Clean stale generated product files before copying fresh tracked sources
+    product_dst = output / "src/product"
+    if product_dst.exists():
+        shutil.rmtree(product_dst)
+
+    tracked = subprocess.check_output(
+        ["git", "-C", str(upstream), "ls-files", "-z", "--", "frontend"]
+    )
     for raw_path in tracked.split(b"\0"):
         if not raw_path:
             continue
@@ -33,64 +45,320 @@ def prepare(upstream: Path, output: Path) -> None:
         destination = output / rel.relative_to("frontend")
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(upstream / rel, destination)
-    shutil.copytree(PRODUCT / "web/src", output / "src/product", dirs_exist_ok=True)
-    insert(output / "src/main.tsx", 'import App from "./App"', 'import App from "./product/ProductRoot"')
-    direct = 'new URLSearchParams(window.location.search).get("source") === "nuscenes" ? "cockpit" : "site"'
-    insert(output / "src/App.tsx", 'useState<ViewTransitionPhase>("site")', f"useState<ViewTransitionPhase>({direct})")
-    insert(output / "src/App.tsx", "handleSceneSelection(nextScene.id, nextScene);",
-           'const requested = manifest.scenes.find(s => s.id === new URLSearchParams(window.location.search).get("scene")) ?? nextScene; handleSceneSelection(requested.id, requested);')
+
+    shutil.copytree(PRODUCT / "web/src", product_dst, dirs_exist_ok=True)
+
+    # 1. Mount unified single-product root in main.tsx
+    insert(
+        output / "src/main.tsx",
+        'import App from "./App"',
+        'import App from "./product/ProductRoot"',
+    )
+
+    # 2. Export reusable nuScenes types & canvas helpers from App.tsx while keeping App.test.ts 100% intact
     app = output / "src/App.tsx"
-    insert(app, "const [, setConnectionStatus]", "const [connectionStatus, setConnectionStatus]")
-    insert(app, "if (socketRef.current?.readyState === WebSocket.OPEN)",
-           "if (socketRef.current && socketRef.current.readyState <= WebSocket.OPEN)")
-    # The first StrictMode cleanup can run before the handshake. Schedule setup so that
-    # a discarded mount never opens a socket or leaves a reconnect callback behind.
-    insert(app, "    connectSocket();\n    return () => {",
-           "    const initialConnect = window.setTimeout(connectSocket, 0);\n"
-           "    return () => {\n      window.clearTimeout(initialConnect);")
-    insert(app, 'setDiagnosing(true);', 'setDiagnosis(null);\n    setDiagnosing(true);')
-    insert(app, '  const [error, setError] = useState<string | null>(null);',
-           '  const [error, setError] = useState<string | null>(null);\n'
-           '  const [sceneError, setSceneError] = useState<string | null>(null);')
-    insert(app, '    setSceneLoading(true);\n    setDiagnosis(null);\n    setError(null);',
-           '    setSceneLoading(true);\n    setDiagnosis(null);\n    setError(null);\n    setSceneError(null);')
-    insert(app, 'setError(`读取场景', 'setSceneError(`读取场景')
-    insert(app, '        errorMessage: error,', '        errorMessage: sceneError ?? error,')
-    insert(app, 'if (event.key === "Escape") handleReturnSite();',
-           'if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) handleReturnSite();')
-    insert(app, '  const historySlot = (\n    <div className="diagnosis-history-panel">',
-           '  const historySlot = (\n    <div className="diagnosis-history-panel">\n'
-           '      <RoadFrameDiagnosis frameTime={currentFrame?.time} connected={connectionStatus === "connected"}\n'
-           '        pending={diagnosing} result={diagnosis} error={error} onRequest={handleDiagnose} />')
-    app.write_text('import { RoadFrameDiagnosis } from "./product/RoadFrameDiagnosis";\n' + app.read_text())
-    for location, anchor, link in [
-        ("App.tsx", '<div className="hero-actions">', '<a className="product-source-link product-hero-link" href="/?source=apollo">Apollo 故障诊断</a>'),
-        ("cockpit/CockpitNav.tsx", '<div className="cockpit-nav__actions">', '<a className="product-source-link" href="/?source=apollo">Apollo 故障诊断</a>'),
-    ]:
-        insert(output / "src" / location, anchor, anchor + link)
-    cockpit = output / "src/cockpit"
-    path = cockpit / "SceneEntryScreen.tsx"
-    insert(path, "import type { RefObject }", 'import { RoadSources } from "../product/RoadArchive";\nimport type { RefObject }')
-    insert(path, '<div className="scene-rail__list"', '<RoadSources sceneId={selectedSceneKey}/><div className="scene-rail__list"')
-    nav = cockpit / "CockpitNav.tsx"
-    insert(nav, "type CockpitNavProps = {", "type CockpitNavProps = {\n  archive?: React.ReactNode;")
-    insert(nav, "{ onReturnSite, onContact }", "{ onReturnSite, onContact, archive }")
-    insert(nav, '<div className="cockpit-nav__actions">', '<div className="cockpit-nav__actions">{archive}')
-    experience = cockpit / "CockpitExperience.tsx"
-    insert(experience, "export type CockpitExperienceProps", 'import { RoadArchive, useRoadSelection } from "../product/RoadArchive";\n\nexport type CockpitExperienceProps')
-    insert(experience, "  report,\n  selectedEvidenceTime,", "  report: liveReport,\n  selectedEvidenceTime,")
-    insert(experience, "  const rootRef =", "  const archive = useRoadSelection(selectedSceneKey, liveReport);\n  const report = archive.report;\n  const rootRef =")
-    insert(experience, "<CockpitNav onReturnSite=", "<CockpitNav archive={<RoadArchive key={selectedSceneKey} sceneId={selectedSceneKey} onSelect={archive.show}/>} onReturnSite=")
-    # A report button can receive a click while the previous scroll is still settling.
-    # Request state must commit even when the active screen is already 'diagnosis'.
-    insert(experience, "const rerunPendingRef = useRef(false);",
-           "const [rerunPending, setRerunPending] = useState(false);")
-    insert(experience, "    rerunPendingRef.current = true;", "    archive.clear();\n    setRerunPending(true);")
-    insert(experience, '    if (!rerunPendingRef.current || activeScreen !== "diagnosis") return;\n'
-           '    rerunPendingRef.current = false;', '    if (!rerunPending || activeScreen !== "diagnosis") return;\n'
-           '    setRerunPending(false);')
-    insert(experience, "[activeScreen, onRerunDiagnosis]);", "[rerunPending, activeScreen, onRerunDiagnosis]);")
-    insert(output / "index.html", "<title>Autodrive 智驾诊断 Demo</title>", "<title>基于智能体的自动驾驶故障诊断与可视化分析平台 V1.0</title>")
+    for target in (
+        "type TelemetryFrame = {",
+        "type PerceptionObject = {",
+        "type PerceptionFrame = {",
+        "type DatasetMeta = {",
+        "type DiagnosisResult = {",
+        "type MapViewport = ",
+        "function useMapCanvas(",
+    ):
+        insert(app, target, "export " + target)
+
+    # 3. Extend SceneManifestEntry and sceneDisplayName for unified 22-scene catalog (preserving scene-labels.test.ts)
+    insert(
+        output / "src/cockpit/types.ts",
+        "  riskEventsFile?: string;\n};",
+        '  riskEventsFile?: string;\n  apolloLabel?: string;\n  subtitle?: string;\n  sourceKind?: "nuscenes" | "apollo";\n  category?: "real_road" | "sim_fault" | "user_import";\n};',
+    )
+    insert(
+        output / "src/cockpit/scene-labels.ts",
+        'export function sceneDisplayName(scene: Pick<SceneManifestEntry, "id" | "label">): string {\n  return SCENE_DISPLAY_NAMES[scene.id as keyof typeof SCENE_DISPLAY_NAMES] ?? "未命名场景";\n}',
+        'export function sceneDisplayName(scene?: (Pick<SceneManifestEntry, "id" | "label"> & { apolloLabel?: string }) | null): string {\n  if (!scene) return "未命名场景";\n  if (scene.apolloLabel) return scene.apolloLabel;\n  return SCENE_DISPLAY_NAMES[scene.id as keyof typeof SCENE_DISPLAY_NAMES] ?? "未命名场景";\n}',
+    )
+
+    # 4. Extend CockpitNav with optional stage navigation center & archive action slot
+    nav = output / "src/cockpit/CockpitNav.tsx"
+    insert(
+        nav,
+        "type CockpitNavProps = {",
+        "type CockpitNavProps = {\n  navCenter?: React.ReactNode;\n  extraActions?: React.ReactNode;",
+    )
+    insert(
+        nav,
+        "{ onReturnSite, onContact }",
+        "{ onReturnSite, onContact, navCenter, extraActions }",
+    )
+    insert(
+        nav,
+        '<div className="cockpit-nav__actions">',
+        '{navCenter}<div className="cockpit-nav__actions">{extraActions}',
+    )
+
+    # 5. Extend SceneEntryScreen with optional filter/upload toolbar, caption subtitle, and scene item preview badge
+    entry = output / "src/cockpit/SceneEntryScreen.tsx"
+    insert(
+        entry,
+        "import type { RefObject } from \"react\";",
+        'import type { ReactNode, RefObject } from "react";',
+    )
+    insert(
+        entry,
+        "  onSceneSelect: (sceneKey: string) => void;\n};",
+        "  onSceneSelect: (sceneKey: string) => void;\n  captionSubtitle?: string;\n  railToolbar?: ReactNode;\n  renderSceneBadge?: (scene: SceneManifestEntry) => ReactNode;\n};",
+    )
+    insert(
+        entry,
+        "  onSceneSelect,\n}: SceneEntryScreenProps)",
+        "  onSceneSelect,\n  captionSubtitle,\n  railToolbar,\n  renderSceneBadge,\n}: SceneEntryScreenProps)",
+    )
+    insert(
+        entry,
+        "          <div className=\"cockpit-video-caption\" aria-hidden=\"true\">\n            <strong>{sceneDisplayName(scenes.find((scene) => scene.id === selectedSceneKey) ?? scenes[0])}</strong>\n          </div>",
+        '          <div className="cockpit-video-caption" aria-hidden="true">\n            <div>\n              <strong>{sceneDisplayName(scenes.find((scene) => scene.id === selectedSceneKey) ?? scenes[0])}</strong>\n              {captionSubtitle ? <p className="cockpit-video-caption__sub">{captionSubtitle}</p> : null}\n            </div>\n          </div>',
+    )
+    insert(
+        entry,
+        "          {active ? (",
+        "          {railToolbar}\n          {active ? (",
+    )
+    insert(
+        entry,
+        "                <strong>{sceneDisplayName(scene)}</strong>\n                <Play size={13} fill=\"currentColor\" aria-hidden=\"true\" />",
+        "                {renderSceneBadge ? (\n                  <span className=\"scene-rail__item-rich\">\n                    <strong>{sceneDisplayName(scene)}</strong>\n                    {renderSceneBadge(scene)}\n                  </span>\n                ) : (\n                  <strong>{sceneDisplayName(scene)}</strong>\n                )}\n                <Play size={13} fill=\"currentColor\" aria-hidden=\"true\" />",
+    )
+
+    # 6. Extend LiveAnalysisScreen & GlobalDiagnosisScreen with dynamic stage label & unified timeline footer
+    live = output / "src/cockpit/LiveAnalysisScreen.tsx"
+    insert(
+        live,
+        "  onSceneSelect: (sceneKey: string) => void;\n};",
+        "  onSceneSelect: (sceneKey: string) => void;\n  stageLabel?: { title: string; badge: string };\n  stageFooter?: ReactNode;\n};",
+    )
+    insert(
+        live,
+        "  onSceneSelect,\n}: LiveAnalysisScreenProps)",
+        "  onSceneSelect,\n  stageLabel,\n  stageFooter,\n}: LiveAnalysisScreenProps)",
+    )
+    insert(
+        live,
+        '<div className="cockpit-panel-label"><span>带框前视回放</span><strong>时间轴连续</strong></div>',
+        '<div className="cockpit-panel-label"><span>{stageLabel?.title ?? "带框前视回放"}</span><strong>{stageLabel?.badge ?? "时间轴连续"}</strong></div>',
+    )
+    insert(
+        live,
+        '<div ref={videoSlotRef} className="cockpit-video-slot cockpit-video-slot--analysis" />',
+        '<div ref={videoSlotRef} className={`cockpit-video-slot cockpit-video-slot--analysis ${stageFooter ? "has-stage-footer" : ""}`} />{stageFooter}',
+    )
+
+    diag = output / "src/cockpit/GlobalDiagnosisScreen.tsx"
+    insert(
+        diag,
+        "  diagnosisSlot: ReactNode;\n};",
+        "  diagnosisSlot: ReactNode;\n  stageLabel?: { title: string; badge: string };\n  stageFooter?: ReactNode;\n};",
+    )
+    insert(
+        diag,
+        "  diagnosisSlot,\n}: GlobalDiagnosisScreenProps)",
+        "  diagnosisSlot,\n  stageLabel,\n  stageFooter,\n}: GlobalDiagnosisScreenProps)",
+    )
+    insert(
+        diag,
+        '<div className="cockpit-panel-label"><span>风险证据回放</span><strong>检测框开启</strong></div>',
+        '<div className="cockpit-panel-label"><span>{stageLabel?.title ?? "风险证据回放"}</span><strong>{stageLabel?.badge ?? "检测框开启"}</strong></div>',
+    )
+    insert(
+        diag,
+        '<div ref={videoSlotRef} className="cockpit-video-slot cockpit-video-slot--diagnosis" />',
+        '<div ref={videoSlotRef} className={`cockpit-video-slot cockpit-video-slot--diagnosis ${stageFooter ? "has-stage-footer" : ""}`} />{stageFooter}',
+    )
+
+    # 7. Extend ReportScreen with optional top actions, provenance slot, and evidence selection callback
+    rep = output / "src/features/diagnosis/ReportScreen.tsx"
+    insert(
+        rep,
+        "import type { RefObject } from \"react\";",
+        'import type { ReactNode, RefObject } from "react";',
+    )
+    insert(
+        rep,
+        "  onRerunDiagnosis: () => void;\n};",
+        "  onRerunDiagnosis: () => void;\n  extraTopActions?: ReactNode;\n  beforeAnalysisSlot?: ReactNode;\n  onSelectEvidenceId?: (id: string) => void;\n};",
+    )
+    insert(
+        rep,
+        "  onRerunDiagnosis,\n}: ReportScreenProps)",
+        "  onRerunDiagnosis,\n  extraTopActions,\n  beforeAnalysisSlot,\n  onSelectEvidenceId,\n}: ReportScreenProps)",
+    )
+    insert(
+        rep,
+        "    setSelectedEvidenceId(evidence.id);\n    setReturnEvidenceTime(evidence.start_time);\n  }, [report]);",
+        "    setSelectedEvidenceId(evidence.id);\n    setReturnEvidenceTime(evidence.start_time);\n    onSelectEvidenceId?.(evidence.id);\n  }, [onSelectEvidenceId, report]);",
+    )
+    insert(
+        rep,
+        '<div className="cockpit-report__actions">',
+        '<div className="cockpit-report__actions">{extraTopActions}',
+    )
+    insert(
+        rep,
+        "          <AnalysisWorkspace",
+        "          {beforeAnalysisSlot}\n          <AnalysisWorkspace",
+    )
+
+    # 8. Extend CockpitExperience to wire customStagePlayer (for persistent Three.js Apollo stage),
+    #    screen navigation requests, and all optional unified slots while keeping default tests intact!
+    exp = output / "src/cockpit/CockpitExperience.tsx"
+    insert(
+        exp,
+        "  onScreenChange?: (screen: CockpitScreen) => void;\n};",
+        """  onScreenChange?: (screen: CockpitScreen) => void;
+  navCenter?: ReactNode;
+  navExtraActions?: ReactNode;
+  entryCaptionSubtitle?: string;
+  entryRailToolbar?: ReactNode;
+  renderSceneBadge?: (scene: SceneManifestEntry) => ReactNode;
+  liveStageLabel?: { title: string; badge: string };
+  liveStageFooter?: ReactNode;
+  diagnosisStageLabel?: { title: string; badge: string };
+  diagnosisStageFooter?: ReactNode;
+  reportExtraTopActions?: ReactNode;
+  reportBeforeAnalysisSlot?: ReactNode;
+  onSelectReportEvidenceId?: (id: string) => void;
+  navigateRequest?: { screen: CockpitScreen; version: number } | null;
+  customStagePlayer?: (args: {
+    activeScreen: CockpitScreen;
+    slots: Record<CockpitScreen, RefObject<HTMLElement | null>>;
+    seekTime: number | null;
+    seekVersion: number;
+  }) => ReactNode;
+};""",
+    )
+    insert(
+        exp,
+        "  onScreenChange,\n}: CockpitExperienceProps)",
+        """  onScreenChange,
+  navCenter,
+  navExtraActions,
+  entryCaptionSubtitle,
+  entryRailToolbar,
+  renderSceneBadge,
+  liveStageLabel,
+  liveStageFooter,
+  diagnosisStageLabel,
+  diagnosisStageFooter,
+  reportExtraTopActions,
+  reportBeforeAnalysisSlot,
+  onSelectReportEvidenceId,
+  navigateRequest,
+  customStagePlayer,
+}: CockpitExperienceProps)""",
+    )
+    # Fix rerun state commit even when activeScreen is already 'diagnosis'
+    insert(
+        exp,
+        "const rerunPendingRef = useRef(false);",
+        "const [rerunPending, setRerunPending] = useState(false);",
+    )
+    insert(
+        exp,
+        "    rerunPendingRef.current = true;",
+        "    setRerunPending(true);",
+    )
+    insert(
+        exp,
+        '    if (!rerunPendingRef.current || activeScreen !== "diagnosis") return;\n    rerunPendingRef.current = false;',
+        '    if (!rerunPending || activeScreen !== "diagnosis") return;\n    setRerunPending(false);',
+    )
+    insert(
+        exp,
+        "[activeScreen, onRerunDiagnosis]);",
+        "[rerunPending, activeScreen, onRerunDiagnosis]);",
+    )
+    insert(
+        exp,
+        "  const slots: Record<CockpitScreen, RefObject<HTMLElement | null>> = {",
+        """  const handledNavVersionRef = useRef(0);
+  useEffect(() => {
+    if (!navigateRequest || navigateRequest.version === handledNavVersionRef.current) return;
+    const targetScreen = navigateRequest.screen;
+    if (targetScreen === "report" && !report) return;
+    handledNavVersionRef.current = navigateRequest.version;
+    handleScreenIntent(targetScreen);
+    handleScreenChange(targetScreen);
+    requestAnimationFrame(() => {
+      const node = rootRef.current?.querySelector<HTMLElement>(`[data-cockpit-screen="${targetScreen}"]`);
+      node?.scrollIntoView({ behavior: cockpitScrollBehavior(), block: "start" });
+    });
+  }, [navigateRequest, report, handleScreenChange, handleScreenIntent]);
+
+  const slots: Record<CockpitScreen, RefObject<HTMLElement | null>> = {""",
+    )
+    insert(
+        exp,
+        "<CockpitNav onReturnSite={onReturnSite} onContact={onContact} />",
+        "<CockpitNav onReturnSite={onReturnSite} onContact={onContact} navCenter={navCenter} extraActions={navExtraActions} />",
+    )
+    insert(
+        exp,
+        "        videoSlotRef={entryVideoSlotRef}\n        onSceneSelect={onSceneSelect}\n      />",
+        "        videoSlotRef={entryVideoSlotRef}\n        onSceneSelect={onSceneSelect}\n        captionSubtitle={entryCaptionSubtitle}\n        railToolbar={entryRailToolbar}\n        renderSceneBadge={renderSceneBadge}\n      />",
+    )
+    insert(
+        exp,
+        "        historySlot={historySlot}\n        onSceneSelect={onSceneSelect}\n      />",
+        "        historySlot={historySlot}\n        onSceneSelect={onSceneSelect}\n        stageLabel={liveStageLabel}\n        stageFooter={liveStageFooter}\n      />",
+    )
+    insert(
+        exp,
+        "        diagnosisSlot={diagnosisSlot}\n      />",
+        "        diagnosisSlot={diagnosisSlot}\n        stageLabel={diagnosisStageLabel}\n        stageFooter={diagnosisStageFooter}\n      />",
+    )
+    insert(
+        exp,
+        "          onRerunDiagnosis={handleRerunDiagnosis}\n        />",
+        "          onRerunDiagnosis={handleRerunDiagnosis}\n          extraTopActions={reportExtraTopActions}\n          beforeAnalysisSlot={reportBeforeAnalysisSlot}\n          onSelectEvidenceId={onSelectReportEvidenceId}\n        />",
+    )
+    insert(
+        exp,
+        """      <PersistentScenePlayer
+        sceneKey={selectedSceneKey}
+        src={sceneVideoSrc}
+        activeScreen={activeScreen}
+        slots={slots}
+        scrollRootRef={rootRef}
+        showDetections={activeScreen !== "entry"}
+        objects={objects}
+        videoRef={videoRef}
+        seekTime={seekTime}
+        seekVersion={seekVersion}
+      />""",
+        """      {customStagePlayer ? (
+        customStagePlayer({ activeScreen, slots, seekTime, seekVersion })
+      ) : (
+        <PersistentScenePlayer
+          sceneKey={selectedSceneKey}
+          src={sceneVideoSrc}
+          activeScreen={activeScreen}
+          slots={slots}
+          scrollRootRef={rootRef}
+          showDetections={activeScreen !== "entry"}
+          objects={objects}
+          videoRef={videoRef}
+          seekTime={seekTime}
+          seekVersion={seekVersion}
+        />
+      )}""",
+    )
+
+    insert(
+        output / "index.html",
+        "<title>Autodrive 智驾诊断 Demo</title>",
+        "<title>智驾卫士 DriveGuard · 统一自动驾驶故障诊断与可视化分析平台</title>",
+    )
     print(output)
 
 

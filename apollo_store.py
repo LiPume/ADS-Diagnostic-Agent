@@ -277,6 +277,10 @@ class ApolloStore:
                 raise ValueError("回放时间越界")
             return replay(db,info,t_s)
 
+    def environment(self, scene_id):
+        from apollo_environment import build_environment
+        return build_environment(self, scene_id)
+
     def analyze(self, scene_id, start_s, end_s, target_id=None):
         from apollo_views import analyze_window
         with self._connection(scene_id) as db:

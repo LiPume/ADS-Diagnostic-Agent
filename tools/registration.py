@@ -12,10 +12,12 @@ DOCS = ROOT / "docs"
 NAME = "基于智能体的自动驾驶故障诊断与可视化分析平台"
 FILES = [
     "start.sh", "tools/launch.py", "tools/nuscenes_assets.py", "web/prepare.py",
-    "apollo_decode.py", "apollo_store.py", "apollo_views.py",
+    "apollo_decode.py", "apollo_environment.py", "apollo_store.py", "apollo_views.py",
     "server/__init__.py", "server/nuscenes.py", "server/history.py", "server/diagnosis.py", "server/app.py",
-    "web/src/ProductRoot.tsx", "web/src/data.ts", "web/src/ApolloWorkspace.tsx", "web/src/Plots.tsx",
-    "web/src/ModuleInspector.tsx", "web/src/ReportPanel.tsx", "web/src/RoadArchive.tsx", "web/src/product.css",
+    "web/src/ProductRoot.tsx", "web/src/data.ts", "web/src/reportAdapter.ts", "web/src/ApolloThreeStage.tsx",
+    "web/src/Plots.tsx", "web/src/UnifiedTimeline.tsx", "web/src/EvidenceChainGraph.tsx",
+    "web/src/ApolloCockpitPanels.tsx", "web/src/UnifiedReportArchive.tsx", "web/src/RoadFrameDiagnosis.tsx",
+    "web/src/product.css",
 ]
 STYLE = """
 @page { size:A4; margin:0; }
@@ -31,12 +33,12 @@ figure{margin:6mm 0 0}figure img{width:100%;height:auto;object-fit:contain;max-h
 @media screen{.sheet{margin:8px auto}}
 """
 FIGURES = {
-    1: ("06-nuscenes.png", "nuScenes 驾驶舱中的真实道路前视影像与中文场景目录。"),
-    2: ("04-source.png", "Scene 03 的文件指纹、Record 时长和话题计数。"),
-    3: ("01-apollo-replay.png", "Scene 03 指定目标后的俯视重建、车辆状态与时间轴。"),
-    4: ("02-prediction.png", "目标 428 的 1 秒、3 秒预测中心误差和同帧目标状态。"),
-    5: ("03-receipts.png", "消息输入头匹配结果、源序号和日志时钟。"),
-    6: ("05-report.png", "本次执行生成的离线报告，可点击的证据与导出入口。"),
+    1: ("06-nuscenes.png", "统一驾驶舱「01 / 场景入口」：真实道路前视视频预览与 22 场景分类筛选库。"),
+    2: ("04-source.png", "Scene 03 按需核查面板：文件 SHA-256 指纹、六话题对齐时钟与全量 Topic 计数。"),
+    3: ("01-apollo-replay.png", "Scene 03「02 / 实时解析」：真实高精地图动态三维重建、目标 #428 偏差标尺与联动图表。"),
+    4: ("02-prediction.png", "目标 #428 固定预测版本对比、可调提前量误差及多序列联动测量曲线。"),
+    5: ("03-receipts.png", "Prediction → Planning → Control 可交互消费证据链与报文输入头核实状态。"),
+    6: ("05-report.png", "统一驾驶舱「04 / 诊断报告」：本地规则结论、冻结 HINT 对照与可回跳三维证据。"),
 }
 
 
@@ -113,9 +115,9 @@ def main():
 |运行环境|验收使用 Apple Silicon Mac、Chrome，FastAPI、React、SQLite，两个本机 TCP 端口。离线模式无需模型服务|
 |编程语言及样式|Python、TypeScript / TSX、Shell、CSS|
 |源代码量|本次新增运行程序 {len(FILES)} 个文件，{physical:,} 个物理行，其中 {nonempty:,} 个非空行。未计上游、第三方、测试、登记工具、数据、截图与生成文件。最终申报口径由权利人确认|
-|开发目的|在统一时间轴上复核驾驶风险和自动驾驶模块故障，保留从报告到原始消息的证据关系|
-|主要功能|双数据源管理、Record 导入和索引、运行回放、预测规划控制分析、可取消的异步诊断、模型复核、证据定位及报告保存查询导出|
-|技术特点|按数据能力切换界面，索引异步话题和完整输入头，比较候选预测与后续观测及同位置规划控制参考，报告保留消息时间、序号和来源|
+|开发目的|在同一套四阶段驾驶舱中统一复核真实道路驾驶风险与自动驾驶多模块日志故障，保留从报告直达三维场景与原始消息的可验证证据链|
+|主要功能|统一场景库与 Record 导入、真实高精地图动态三维回放、解释性轨迹与净空卡尺、跨模块消费证据链、异步全域诊断、三维证据回跳及报告档案导出|
+|技术特点|单一驾驶舱复用四阶段视图与持久 WebGL 三维舞台，核实完整消息输入头消费关系，支持固定预测版本与事后观测对照，严格区分本地规则与历史实验|
 |所属应用领域|自动驾驶软件测试、运行日志分析和故障复核|
 |签章、联系人、证件、开发硬件明细|待项目负责人按学校审批和登记表要求填写|
 

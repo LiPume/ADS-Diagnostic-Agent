@@ -72,6 +72,10 @@ def test_import_replay_diagnosis_history_export(client, tmp_path):
     assert meta["missing_topics"] and not meta["capabilities"]["has_ads_modules"]
     assert client.get(prefix + "/frame", params={"t_s": 2}).status_code == 422
     assert client.get(prefix + "/frame", params={"t_s": 0}).json()["ego"]["x"] is None
+    frame0 = client.get(prefix + "/frame", params={"t_s": 0}).json()
+    assert frame0["clearance_geometry"]["computable"] is False
+    env = client.get(prefix + "/environment").json()
+    assert env["scene_id"] == sid and env["map"]["available"] is False and env["profile"]["category"] == "user_import"
     assert (
         client.get(
             prefix + "/analysis", params={"start_s": 0, "end_s": 1, "target_id": 777}

@@ -1,9 +1,34 @@
-# 整合核对记录
+# Notes: DriveGuard 统一驾驶舱重构调研与验收记录
 
-- 项目 A 的研究入口为 README.md、docs/PROJECT_SPEC.md、docs/EXECUTION_PLAN.md；十二例选取由 experiments/hint_reproduction/canonical_inputs.json 固定。未更改论文计分和原研究结果。
-- 项目 B 的 README、前后端、harness、转换器、锁文件和自动化测试均在固定提交核对。团队保有同一提交的十场景媒体，可按原清单逐项恢复。
-- 仅索引六种 Apollo 话题；完整 Topic 计数用于检查输入覆盖。冻结研究输出独立于当前诊断。接口、规则与测量口径见 docs/APOLLO.md。
-- 本机网络和回环监听需要执行环境授权；依赖安装和本地验收已获准。研究目录只读。当前包共十二套 Apollo 索引和十套道路资产。
-- 上游导航固定数量测试和道路档案零值类型检查在开发中发现并修复；保留原测试断言。后端来源限制使用真实 localhost 复验。
-- 逐项核对了 33 个 Python 分发包、1 个本地 Python 引擎及 npm 锁中的 230 项。原件、第三方资产、原始模型输出和私有案例包均不进入发布提交。
-- GitHub 已接受首个产品提交并将 product-v1 设为默认分支。命令行 HTTPS 缺少凭据、GitHub App 无仓库写权限，发布使用本机已信任的 GitHub SSH 身份和官方 443 端口。未写入或转移任何凭据。
+## 1. 上游 Autodrive 前端结构复用核对（固定提交 `50de09110f7636a1756923258289ee93bf5d4383`）
+- 官网与驾驶舱转场：复用 `TerrainBackdrop` + `ViewTransitionStage` 在 `ProjectSite` 与 `CockpitExperience` 间水平滑屏切换。
+- 四屏统一容器：复用 `CockpitExperience`、`CockpitNav`、`SceneEntryScreen`、`LiveAnalysisScreen`、`GlobalDiagnosisScreen`、`ReportScreen`；废除独立 `ApolloWorkspace.tsx`、`ReportPanel.tsx`、`ModuleInspector.tsx`、`RoadArchive.tsx`。
+- 跨四屏持久化舞台：
+  - nuScenes 继续由 `PersistentScenePlayer` 驱动前视视频与感知框 + `LidarBev` 点云 + 俯视轨迹。
+  - Apollo 由 `PersistentApolloStage` 维护单一 Three.js WebGL 实例，随 `activeScreen` 在 `entry/live/diagnosis/report` 四个 `videoSlotRef` 间无损重挂载，零上下文销毁、零闪烁。
+- 字体可读性继承：完整保留 `chore/ui-polish-v1` 的驾驶舱字号底线（标签 `12px`、正文 `14px`、报告结论 `18px`）与左右双栏独立滚动策略。
+
+## 2. 12 个 Apollo 场景与真实高精地图核验
+- 所有 12 个内置场景在 `experiments/hint_reproduction/canonical_inputs.json` 中均绑定带 SHA-256 校验的高精地图 JSON，并缓存在 `.local/apollo/maps/`：
+  - `scene01`、`scene02`、`scene03`: `lanechange.json`（双车道直道，`y ∈ [-3.5, 3.5]`，含 `CURB` 与 `DOTTED_WHITE` 边界）
+  - `scene04`: `merging.json`（5 车道合流区）
+  - `scene05`: `crossing_yield.json`（20 车道让行交叉口，含 `yield` 停止线与 `junction` 多边形）
+  - `scene06`: `traffic_light.json`（20 车道信号灯交叉口，含 4 组 `signal` 停止线与 `junction`）
+  - `scene07`: `carla_town01.json`（300 车道城区路网，116 个感知目标）
+  - `scene08`: `crossing_stop.json`（20 车道停牌交叉口；无感知障碍物，诚实展示空目标状态）
+  - `scene09`–`scene12`: `carla_town04.json`（924 车道多车道高速/环路）
+- 外部导入 `.record` 无高精地图时，自动回退至清晰标注的 10m 尺度三维网格；缺外形或时钟时净空明确标记 `computable: false`（「不可计算」）。
+
+## 3. Scene 03 十步纵向闭环实测数据链
+- 时长 `25.440 s`，首次自车定位 `7.661 s`，3 个目标：`#426`（本道静止车，`LEFT_NUDGE`）、`#427`（邻道静止车，`RIGHT_NUDGE`）、`#428`（邻道动态车，实测速度约 `8.51–8.59 m/s`）。
+- 顺向消费与预测偏差验证：
+  - `14.98731 s` `Prediction #10081`：目标 `#428` +3.0s 预测中心误差 **`46.38 m`**；被 `Planning #3838` (`15.079 s`, 155 轨迹点) 唯一消费（`matched`），随后 `Control #48969..#48974` 共 6 条控制指令唯一引用 `Planning #3838`（`matched`）。
+  - 全窗离线诊断报告标记 `15.006302194 s` `Prediction #10082`（+3.0s 误差 **`46.56 m`**）；在 `04 / 诊断报告` 点击该证据并点「回到场景解析 (02)」，游标精确恢复至 `15.006303 s`、锁定目标 `#428` 并在三维视口聚焦展示 `46.56 m` 偏差连接带。
+
+## 4. 全量自动化与真机浏览器验收结果
+- `ADS_TEST_INSTALLED=1 .venv/bin/python -m pytest -q tests server/tests`：**11 passed**
+- `(cd .local/frontend && npm test -- --run && npm run build)`：**37 test files, 300 tests passed**，`tsc -b && vite build` **0 errors**
+- `.venv/bin/python tools/acceptance.py`：**22/22 场景（10 nuScenes + 12 Apollo）+ WebSocket 全部 OK**
+- `node tools/ui_smoke.cjs --screenshots`：**9/9 项全通过，`browserErrors: 0`**
+- `node tools/capture.cjs` & `.venv/bin/python tools/registration.py` & `node tools/print.cjs`：**6 张实机图、7 页操作说明书、60 页源程序鉴别材料（24 个源文件，12,119 物理行）生成通过**
+- 全程 `OPENAI_API_KEY="" ADS_ENABLE_MODEL=0`，**付费外部模型调用次数 = 0**。

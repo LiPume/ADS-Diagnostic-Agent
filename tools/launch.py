@@ -85,7 +85,7 @@ def main():
     try:
         processes.append(subprocess.Popen([str(PY), "-m", "uvicorn", "server.app:app", "--host", "127.0.0.1", "--port", "8080"], cwd=ROOT, env=env))
         processes.append(subprocess.Popen([str(FRONT / "node_modules/.bin/vite"), "--host", "127.0.0.1", "--port", "5173", "--strictPort"], cwd=FRONT, env=front_env))
-        print("访问 http://127.0.0.1:5173/?source=apollo  |  Ctrl-C 结束本次服务", flush=True)
+        print("访问 http://127.0.0.1:5173/ （统一驾驶舱直达 http://127.0.0.1:5173/?cockpit=1） | Ctrl-C 结束本次服务", flush=True)
         while all(p.poll() is None for p in processes):
             time.sleep(.3)
         raise SystemExit(next((p.returncode for p in processes if p.returncode), 0))

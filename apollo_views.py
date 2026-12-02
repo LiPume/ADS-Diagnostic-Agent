@@ -97,6 +97,178 @@ def forecast(db, obj, issued_ns, horizon):
     return values
 
 
+def downstream_chain(db, start, pred_row):
+    if pred_row is None or pred_row["header"] is None:
+        return None
+
+    def consumers_for(p_row):
+        plans = db.execute(
+            "select * from messages where kind='planning' and receipt=? and ns>=? order by ns limit 6",
+            (p_row["header"], p_row["ns"]),
+        ).fetchall()
+        out = []
+        for plan in plans:
+            p_data = payload(plan)
+            ctrls = (
+                db.execute(
+                    "select * from messages where kind='control' and receipt=? and ns>=? order by ns limit 16",
+                    (plan["header"], plan["ns"]),
+                ).fetchall()
+                if plan["header"] is not None
+                else []
+            )
+            c_items = []
+            for ctrl in ctrls:
+                c_data = payload(ctrl)
+                c_items.append(
+                    {
+                        "seq": ctrl["seq"],
+                        "t_s": (ctrl["ns"] - start) / NS,
+                        "record_ns": str(ctrl["ns"]),
+                        "speed_ref": c_data.get("speed_ref"),
+                        "accel_ref": c_data.get("accel_ref"),
+                        "throttle": c_data.get("throttle"),
+                        "brake": c_data.get("brake"),
+                        "status": c_data.get("status"),
+                    }
+                )
+            out.append(
+                {
+                    "seq": plan["seq"],
+                    "t_s": (plan["ns"] - start) / NS,
+                    "record_ns": str(plan["ns"]),
+                    "status": p_data.get("status"),
+                    "decisions": p_data.get("decisions", []),
+                    "point_count": len(p_data.get("points", [])),
+                    "control_count": len(c_items),
+                    "controls": c_items,
+                }
+            )
+        return out
+
+    direct = consumers_for(pred_row)
+    nearest = None
+    if not direct:
+        nearby = db.execute(
+            "select * from messages where kind='prediction' and ns between ? and ? and header is not null order by abs(ns - ?) limit 18",
+            (pred_row["ns"] - NS // 4, pred_row["ns"] + NS // 4, pred_row["ns"]),
+        ).fetchall()
+        for cand in nearby:
+            if cand["id"] == pred_row["id"]:
+                continue
+            cand_plans = consumers_for(cand)
+            if cand_plans:
+                nearest = {
+                    "prediction_seq": cand["seq"],
+                    "prediction_t_s": (cand["ns"] - start) / NS,
+                    "planning_consumers": cand_plans,
+                }
+                break
+    return {
+        "prediction_seq": pred_row["seq"],
+        "prediction_t_s": (pred_row["ns"] - start) / NS,
+        "directly_consumed": bool(direct),
+        "planning_consumers": direct,
+        "nearest_consumed": nearest,
+    }
+
+
+def footprint_geometry(db, frame, info):
+    if info.get("record_revision") != "hint-canonical-v3":
+        return {
+            "computable": False,
+            "reason": "外部导入日志缺少已标定的自车几何尺寸与后轴偏置，不伪造车身净空。",
+            "ego_corners": None,
+            "planned_ego_corners": None,
+            "targets": {},
+        }
+    from shapely.geometry import Polygon
+    from shapely.ops import nearest_points
+
+    def body(pose):
+        return rectangle(*pose, 4.7, 2.06, 2.697298 / 2) if pose is not None else None
+
+    def corners_of(poly):
+        return [[round(x, 3), round(y, 3)] for x, y in list(poly.exterior.coords)[:-1]] if poly is not None else None
+
+    ego = frame["ego"]
+    obs_msg = frame["messages"].get("objects")
+    ego_poly = (
+        body([ego["x"], ego["y"], ego["heading"]])
+        if ego and None not in (ego.get("x"), ego.get("y"), ego.get("heading"))
+        else None
+    )
+    if not obs_msg or not frame["objects"]:
+        return {
+            "computable": False,
+            "reason": "当前时刻缺少有效感知障碍物消息。",
+            "ego_corners": corners_of(ego_poly),
+            "planned_ego_corners": None,
+            "targets": {},
+        }
+    obs_ns = int(obs_msg["record_ns"])
+    clock_ok = ego is not None and abs(int(ego["record_ns"]) - obs_ns) <= 100_000_000
+    measured_ego = ego_poly if clock_ok else None
+
+    plan = frame.get("consumed_planning")
+    planned_ego = None
+    if plan and plan.get("header_s") is not None and int(plan["record_ns"]) <= obs_ns:
+        pose = interpolate(plan.get("points") or [], obs_ns / NS - plan["header_s"], ("x", "y", "heading"))
+        planned_ego = body(pose)
+
+    targets = {}
+    for obs in frame["objects"]:
+        oid = obs.get("id")
+        if oid is None:
+            continue
+        shape = (
+            Polygon(obs["polygon"])
+            if len(obs.get("polygon") or []) >= 3
+            else rectangle(obs.get("x"), obs.get("y"), obs.get("heading"), obs.get("length"), obs.get("width"))
+        )
+        if shape is None or not shape.is_valid or shape.is_empty:
+            targets[str(oid)] = {
+                "computable": False,
+                "reason": f"目标 {oid} 缺少有效外形长宽或多边形顶点。",
+            }
+            continue
+        archived = db.execute(
+            "select actual,planned,predicted from clearance where target=? and ns=?",
+            (oid, obs_ns),
+        ).fetchone()
+        actual_line = None
+        actual_m = None
+        if measured_ego is not None:
+            p_a, p_b = nearest_points(measured_ego, shape)
+            actual_line = [[round(p_a.x, 3), round(p_a.y, 3)], [round(p_b.x, 3), round(p_b.y, 3)]]
+            actual_m = float(archived["actual"]) if archived and archived["actual"] is not None else float(measured_ego.distance(shape))
+        planned_line = None
+        planned_m = None
+        if planned_ego is not None:
+            q_a, q_b = nearest_points(planned_ego, shape)
+            planned_line = [[round(q_a.x, 3), round(q_a.y, 3)], [round(q_b.x, 3), round(q_b.y, 3)]]
+            planned_m = float(archived["planned"]) if archived and archived["planned"] is not None else float(planned_ego.distance(shape))
+        targets[str(oid)] = {
+            "computable": actual_m is not None or planned_m is not None,
+            "reason": None if (actual_m is not None or planned_m is not None) else "自车定位与感知时钟差超过 0.1 秒，无法计算同步净空。",
+            "target_corners": corners_of(shape),
+            "actual_m": round(actual_m, 4) if actual_m is not None else None,
+            "actual_line": actual_line,
+            "planned_m": round(planned_m, 4) if planned_m is not None else None,
+            "planned_line": planned_line,
+            "predicted_m": round(float(archived["predicted"]), 4) if archived and archived["predicted"] is not None else None,
+            "method": "frozen_perception_frame" if archived else "footprint_approximation",
+        }
+
+    return {
+        "computable": bool(measured_ego is not None or planned_ego is not None),
+        "reason": None if clock_ok else "当前自车定位与感知消息时钟差超过 0.1 秒。",
+        "ego_corners": corners_of(measured_ego or ego_poly),
+        "planned_ego_corners": corners_of(planned_ego),
+        "targets": targets,
+    }
+
+
 def replay(db, info, t_s):
     start = int(info["start_ns"])
     ns = start + round(t_s*NS)
@@ -107,15 +279,56 @@ def replay(db, info, t_s):
     frame["trail"] = [{"x": p["x"], "y": p["y"]} for p in path if None not in (p["x"],p["y"])]
     frame["events"] = [e for e in info["events"] if abs(e["t_s"]-t_s)<=0.25]
     pred = frame["messages"].get("prediction",{})
+    pred_row = latest(db, "prediction", ns)
+    if pred_row is not None and ns - pred_row["ns"] > FRESH_NS:
+        pred_row = None
     for obj in frame["predictions"]:
+        obj["pred_seq"] = pred.get("seq")
+        obj["pred_t_s"] = pred.get("t_s")
+        obj["pred_record_ns"] = pred.get("record_ns")
         if obj["origin_s"] is None or not obj["modes"]:
             continue
-        later = db.execute("select x,y,stamp from observations where target=? and stamp between ? and ? and ns>=? order by stamp",
-                           (obj["id"],obj["origin_s"],obj["origin_s"]+3,int(pred["record_ns"]))).fetchall()
-        stride = max(1, math.ceil(len(later)/40))
-        obj["observed_track"] = [{"x": r["x"], "y": r["y"], "dt": r["stamp"]-obj["origin_s"]} for r in later[::stride]]
+        max_dt = max(
+            (
+                max((pt["dt"] for pt in m["points"] if pt.get("dt") is not None), default=3.0)
+                for m in obj["modes"]
+            ),
+            default=3.0,
+        )
+        horizon_cap = max(3.0, min(6.5, float(max_dt)))
+        later = db.execute(
+            "select x,y,stamp,ns from observations where target=? and stamp between ? and ? and ns>=? order by stamp",
+            (obj["id"], obj["origin_s"], obj["origin_s"] + horizon_cap, int(pred["record_ns"])),
+        ).fetchall()
+        later_3s = [r for r in later if r["stamp"] <= obj["origin_s"] + 3.0]
+        stride = max(1, math.ceil(len(later_3s)/40))
+        obj["observed_track"] = [{"x": r["x"], "y": r["y"], "dt": r["stamp"]-obj["origin_s"]} for r in later_3s[::stride]]
+        dense_stride = max(1, math.ceil(len(later) / 120))
+        obj["observed_samples"] = [
+            {
+                "x": round(float(r["x"]), 4),
+                "y": round(float(r["y"]), 4),
+                "dt": round(float(r["stamp"] - obj["origin_s"]), 4),
+                "stamp": float(r["stamp"]),
+                "t_s": round((int(r["ns"]) - start) / NS, 4),
+            }
+            for r in later[::dense_stride]
+        ]
+        if later and later[-1] is not later[::dense_stride][-1]:
+            r = later[-1]
+            obj["observed_samples"].append(
+                {
+                    "x": round(float(r["x"]), 4),
+                    "y": round(float(r["y"]), 4),
+                    "dt": round(float(r["stamp"] - obj["origin_s"]), 4),
+                    "stamp": float(r["stamp"]),
+                    "t_s": round((int(r["ns"]) - start) / NS, 4),
+                }
+            )
         obj["errors_1s"] = forecast(db,obj,int(pred["record_ns"]),1.)
         obj["errors_3s"] = forecast(db,obj,int(pred["record_ns"]),3.)
+    frame["downstream"] = downstream_chain(db, start, pred_row)
+    frame["clearance_geometry"] = footprint_geometry(db, frame, info)
     return frame
 
 
