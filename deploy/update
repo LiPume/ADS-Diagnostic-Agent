@@ -2,16 +2,27 @@
 # Run on Mac. DG_SSH is a trusted SSH wrapper accepting the remote command as its argument.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-ref=${1:?usage: deploy/update GIT_REF}
-[[ $ref =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ ]]
-: "${DG_SSH:?set DG_SSH to the pinned host SSH wrapper}"
+build_only=0
+if [[ ${1:-} == --build ]]; then build_only=1; shift; fi
+ref=${1:?usage: deploy/update [--build] COMMIT_OR_VERSION_TAG}
 cd "$repo"
 mkdir -p .local/releases
-if [[ ${DG_LOCAL_REF:-0} == 1 ]]; then
-    rev=$(git rev-parse --verify "$ref^{commit}")
+if (( build_only )); then
+    rev=$(git rev-parse --verify --end-of-options "$ref^{commit}")
 else
-    git fetch --no-tags origin "$ref"
-    rev=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+    : "${DG_SSH:?set DG_SSH to the pinned host SSH wrapper}"
+    [[ $ref =~ ^[0-9a-f]{40}$ || $ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        { echo "Production requires a full commit ID or version tag" >&2; exit 2; }
+    git fetch --no-tags origin product-v1
+    official=$(git rev-parse 'FETCH_HEAD^{commit}')
+    if [[ $ref == v* ]]; then
+        git fetch --no-tags origin "refs/tags/$ref"
+        rev=$(git rev-parse 'FETCH_HEAD^{commit}')
+    else
+        rev=$ref
+    fi
+    git merge-base --is-ancestor "$rev" "$official" ||
+        { echo "Revision has not been merged to product-v1" >&2; exit 2; }
 fi
 stage=$(mktemp -d "$repo/.local/releases/build.XXXXXXXX")
 trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$stage"' EXIT
@@ -54,4 +65,9 @@ cp -R "$stage/server" "$stage/.local/frontend/dist" "$pkg/"
 git -C "$stage/upstream" archive HEAD backend harness/src | tar -xf - -C "$pkg/upstream"
 printf '%s\n' "$rev" > "$pkg/REVISION"
 COPYFILE_DISABLE=1 tar -czf "$stage/release.tgz" -C "$pkg" .
+if (( build_only )); then
+    mv "$stage/release.tgz" "$repo/.local/releases/$rev.tgz"
+    echo "$repo/.local/releases/$rev.tgz"
+    exit 0
+fi
 "$DG_SSH" "/srv/driveguard/activate $rev" < "$stage/release.tgz"

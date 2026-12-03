@@ -8,7 +8,7 @@
 2. 将本目录的 bootstrap、activate、driveguard.service、server.env.example 和 Caddy.routes 复制到服务器专用暂存目录。设置 DG_PYTHON_ROOT 和 DG_UV 指向已核实的 Python 3.12 前缀与 uv 程序后，root 执行 bootstrap。脚本制作独立副本。若已指定演示密码，先私下用 caddy hash-password 生成 bcrypt 哈希，设置 DG_AUTH_HASH_FILE 指向该文件，并以相同密码通过标准输入运行 python3 server/demo_session.py，将输出私存至 DG_SESSION_HASH_FILE 指定的文件。它建立 driveguard 用户、独立状态目录、单元及密码文件，启用开机自启。既有安装会中止。
 3. 用服务器上的 sudoedit 编辑 /etc/driveguard/server.env。配置 ADS_PUBLIC_ORIGIN、OPENAI_API_KEY、OPENAI_BASE_URL、OPENAI_MODEL，并显式设 ADS_ENABLE_MODEL=1。文件属于 root，权限 0600，由 systemd 载入。管理员更改后执行 systemctl restart driveguard。演示访问身份仅能读取配置状态、公开模型名。使用指定密码时，服务器仅保留哈希。使用自动生成的密码时，root 通过 SSH 读取 /etc/driveguard/demo-password。网页只要求输入访问密码。
 4. 仅安装经确认可供导师访问及录屏的派生案例。Apollo 用 /var/lib/driveguard/apollo/sceneNN.sqlite、maps/sceneNN.json，并给 driveguard 读取权限。nuScenes 的授权素材、逐帧点云索引、视频和与授权列表匹配的 scenes.json 放在 /srv/driveguard/cases/public，供 Caddy 和后端读取。该目录专用于浏览器可读资产。原始 Record、历史调试数据、SQLite、API 配置及用户上传日志均应存放在静态根目录之外。
-5. 在 Mac 设置 DG_SSH 为复用香港 SSH 身份及主机指纹的包装脚本绝对路径。执行下节更新命令。首次从未推送的本地部署提交安装时加 DG_LOCAL_REF=1。程序健康后，root 执行 publish-edge。它先留存 /etc/caddy/Caddyfile 的带权限副本，校验候选配置，原子替换并 reload Caddy，再检查股票健康页和演示入口 401。备份路径由脚本输出。切换前要记录目标机 Caddyfile 的实际路径及 systemd 启动参数。
+5. 在 Mac 设置 DG_SSH 为复用香港 SSH 身份及主机指纹的包装脚本绝对路径。执行下节更新命令。本地候选包使用 ./deploy/update --build HEAD，仅输出到 .local/releases。生产发布必须使用已进入远程正式分支的完整提交号或版本标签。程序健康后，root 执行 publish-edge。它先留存 /etc/caddy/Caddyfile 的带权限副本，校验候选配置，原子替换并 reload Caddy，再检查股票健康页和演示入口 401。备份路径由脚本输出。切换前要记录目标机 Caddyfile 的实际路径及 systemd 启动参数。
 6. 从外网运行 browser-smoke.cjs，再对正式诊断版本进行有界付费验收。记录模型调用、Token 和结果，验证报告及回跳、重启和股票健康接口后交付网址。
 
 ## 更新与回滚
@@ -17,7 +17,7 @@
 
 ```sh
 export DG_SSH="$PWD/.local/hk-ssh"
-./deploy/update <正式分支、标签或提交>
+./deploy/update <正式版本标签或完整提交号>
 "$DG_SSH" 'systemctl status driveguard --no-pager'
 "$DG_SSH" 'systemctl restart driveguard'
 "$DG_SSH" 'journalctl -u driveguard -n 40 --no-pager'
