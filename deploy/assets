@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""DriveGuard admin CLI: verify locally, stage approved libraries, activate, verify or roll back."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from assets_host import ids, sha256, verify
+
+HERE = Path(__file__).resolve().parent
+REMOTE = "/srv/driveguard/libraries"
+
+
+def host(*argv):
+    wrapper = os.environ.get("DG_SSH")
+    if not wrapper:
+        raise ValueError("Set DG_SSH to the verified SSH wrapper")
+    command = shlex.join(["nice", "-n", "10", "python3", "-", *argv])
+    with (HERE/"assets_host.py").open("rb") as program:
+        return subprocess.run([wrapper, command], stdin=program, stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+
+
+def transfer(source, dest, extra):
+    # Checksum mode repairs equal-size corruption and works across filesystem timestamp precision.
+    subprocess.run(["rsync", "-rltc", "--partial-dir=.rsync-partial", "--stats", "-e",
+                    shlex.quote(str(HERE/"assets-ssh")), "--rsync-path=flock /srv/driveguard/libraries/.lock nice -n 10 rsync",
+                    *extra, str(source)+"/", "driveguard:"+dest+"/"], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    local = commands.add_parser("check")
+    local.add_argument("bundle", type=Path)
+    for action in ("stage", "install", "repair"):
+        sub = commands.add_parser(action)
+        sub.add_argument("bundle", type=Path)
+        sub.add_argument("--approved", required=True, type=Path,
+                         help="private JSON {scene_id: permission reference} covering exactly the bundle")
+        sub.add_argument("--remove", action="append", default=[], help="retire this exact previously installed ID")
+        sub.add_argument("--reuse-staged-nuscenes", action="store_true",
+                         help="reuse verified public assets in /srv/driveguard/staging/nuscenes-original")
+    sub = commands.add_parser("activate")
+    sub.add_argument("revision")
+    sub.add_argument("--remove", action="append", default=[])
+    for action in ("list", "verify", "rollback"):
+        commands.add_parser(action)
+    args = parser.parse_args()
+    if args.action in ("list", "verify", "rollback"):
+        print(host(args.action))
+        return
+    removal_args = [value for sid in getattr(args, "remove", []) for value in ("--remove", sid)]
+    if any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", sid) for sid in getattr(args, "remove", [])):
+        raise ValueError("Invalid scene ID")
+    if args.action == "activate":
+        print(host("activate", args.revision, *removal_args))
+        return
+    bundle = args.bundle.resolve(strict=True)
+    data = verify(bundle)
+    revision = sha256(bundle/"manifest.json")
+    if args.action == "check":
+        print(revision, len(data["scenes"]), "scenes")
+        return
+    approved = json.loads(args.approved.read_text())
+    if not isinstance(approved, dict) or set(approved) != ids(data) or any(
+        not isinstance(ref, str) or not ref.strip() for ref in approved.values()
+    ):
+        raise ValueError("Confirm an online showcase/recording permission reference for every selected case")
+    active = host("begin", revision)
+    if active and not re.fullmatch(REMOTE+r"/releases/[0-9a-f]{64}-[0-9]+", active):
+        raise ValueError("Unexpected active release path")
+    dest = f"{REMOTE}/incoming/{revision}"
+    extra = ["--link-dest="+active] if active else []
+    if args.reuse_staged_nuscenes:
+        # First pass makes the destination directories. Second pass transfers media only.
+        transfer(bundle, dest, [*extra, "--exclude=/public/*"])
+        source_options = ["--link-dest="+active+"/public"] if active else []
+        transfer(bundle/"public", dest+"/public", [*source_options, "--copy-dest=/srv/driveguard/staging/nuscenes-original"])
+    else:
+        transfer(bundle, dest, extra)
+    print(host("finish", revision, *removal_args), flush=True)
+    if args.action in ("install", "repair"):
+        print(host("activate", revision, *removal_args))
+    else:
+        print(f"Staged; activate with deploy/assets activate {revision}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

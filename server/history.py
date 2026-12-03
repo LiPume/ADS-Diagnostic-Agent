@@ -132,3 +132,14 @@ def _historical(archive: Path, source: str, digest: str, size: int, mtime: int) 
             sha256=digest,
         )
     ]
+
+def projected_history(bundle: Path, scene: str, record_sha256: str) -> list[dict]:
+    """Read only the public projection registered for this exact indexed Record."""
+    if not bundle.is_file():
+        return []
+    row = json.loads(bundle.read_text(encoding="utf-8")).get(scene)
+    if row is None:
+        return []
+    if row["record_sha256"] != record_sha256:
+        raise ValueError("冻结历史与当前 Record 的 SHA-256 不一致。")
+    return row["runs"]

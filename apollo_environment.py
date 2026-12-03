@@ -235,12 +235,21 @@ def scene_catalog_profile(
 
 def build_environment(store, scene_id: str) -> dict:
     cache_dir = store.cache / "env_v1"
+    index_dir = store._file(scene_id).parent
+    installed = index_dir != store.cache
+    if installed:
+        # A replacement library may change its map independently of the Record signature.
+        cache_dir = cache_dir / hashlib.sha256(str(index_dir).encode()).hexdigest()[:16]
     cache_dir.mkdir(parents=True, exist_ok=True)
     with store._connection(scene_id) as db:
         info = store._metadata(db)
         sig_row = db.execute("select value from metadata where key='signature'").fetchone()
         sig_hash = hashlib.sha256((sig_row[0] if sig_row else scene_id).encode()).hexdigest()[:16]
         cache_file = cache_dir / f"{scene_id}-{sig_hash}.json"
+        if installed:
+            prepared = index_dir / "env_v1" / cache_file.name
+            if prepared.is_file():
+                return json.loads(prepared.read_text(encoding="utf-8"))
         if cache_file.is_file():
             return json.loads(cache_file.read_text(encoding="utf-8"))
 
@@ -341,7 +350,7 @@ def build_environment(store, scene_id: str) -> dict:
             "stop_signs": [],
             "yields": [],
         }
-        portable_map = store.cache / "maps" / f"{scene_id}.json"
+        portable_map = store.portable_map(scene_id)
         if portable_map.is_file():
             map_data = json.loads(portable_map.read_text(encoding="utf-8"))
         else:
@@ -352,8 +361,9 @@ def build_environment(store, scene_id: str) -> dict:
                     raw_map = json.loads(map_file.read_text(encoding="utf-8"))
                     bounds = (min(xs), min(ys), max(xs), max(ys))
                     map_data = extract_local_map(raw_map, cat["canonical_map_name"], bounds)
-                    (store.cache / "maps").mkdir(parents=True, exist_ok=True)
-                    portable_map.write_text(json.dumps(map_data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                    if not installed:
+                        portable_map.parent.mkdir(parents=True, exist_ok=True)
+                        portable_map.write_text(json.dumps(map_data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
         profile = scene_catalog_profile(
             info,

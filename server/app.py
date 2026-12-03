@@ -37,18 +37,23 @@ from hint_agent import AgentDiagnosisError, run_hint_agent
 from hint_skills import run_all_hint_skills
 from hint_stl import run_live_stl_monitor
 from . import diagnosis, nuscenes, road_model
-from .history import Reports, historical, now
+from .history import Reports, historical, now, projected_history
 from .model_config import ModelConfigStore, validate_base_url
 
 BASE = Path(__file__).resolve().parents[1]
 UPSTREAM = Path(os.getenv("AUTODRIVE_ROOT", BASE / "upstream")).resolve()
-PUBLIC = Path(
+# Resolve the administrator's selected asset revision once per process.
+library_root = os.getenv("ADS_ASSET_ROOT")
+if not library_root and cloud.DEMO and Path("/srv/driveguard/libraries/current").is_symlink():
+    library_root = "/srv/driveguard/libraries/current"
+LIBRARY = Path(library_root).resolve(strict=True) if library_root else None
+PUBLIC = LIBRARY / "public" if LIBRARY else Path(
     os.getenv("ADS_PUBLIC_ROOT")
     or os.getenv("AUTODRIVE_PUBLIC_ROOT")
     or BASE / ".local/frontend/public"
 ).resolve()
 STATE = Path(os.getenv("ADS_STATE_DIR", BASE / ".local/server")).resolve()
-RESEARCH = Path(os.getenv("ADS_RESEARCH_ROOT", BASE.parent)).resolve()
+RESEARCH = LIBRARY / "research" if LIBRARY else Path(os.getenv("ADS_RESEARCH_ROOT", BASE.parent)).resolve()
 
 # Optional legacy env fallback (visual ModelConfigStore takes precedence for real users)
 MODEL = tuple(
@@ -68,7 +73,7 @@ from autodrive_harness import DiagnosisProgress, SceneCatalog
 from autodrive_harness.pipeline import DiagnosisCancelled
 
 original.scene_catalog = SceneCatalog(PUBLIC, PUBLIC / "scenes.json")
-store = ApolloStore(research_root=RESEARCH)
+store = ApolloStore(research_root=RESEARCH, builtin_dir=LIBRARY / "apollo" if LIBRARY else None)
 reports = Reports(STATE)
 model_configs = ModelConfigStore(STATE)
 UPLOADS = STATE / "imports"
@@ -862,9 +867,19 @@ def list_scenes():
 @app.get("/api/v1/scenes/{scene_id}")
 def scene_info(scene_id: str):
     if scene_id in original.ALLOWED_SCENE_KEYS:
-        row = next(r for r in nuscenes.scenes(PUBLIC) if r["id"] == scene_id)
+        row = next((r for r in nuscenes.scenes(PUBLIC) if r["id"] == scene_id), None)
+        if row is None:
+            raise HTTPException(404, "该真实道路场景尚未安装。")
         return {**row, "display_name": row["name"], "category": "real_road"}
-    return apollo_scene(scene_id)
+    meta = apollo_scene(scene_id)
+    if LIBRARY and meta.get("record_revision") == "hint-canonical-v3":
+        try:
+            rows = projected_history(RESEARCH / "frozen-history.json", scene_id, meta["record_sha256"])
+        except (OSError, KeyError, ValueError):
+            meta["history_warning"] = "历史运行缺失、损坏或与冻结摘要不匹配。"
+        else:
+            meta["historical"] = next(iter(rows), None)
+    return meta
 
 
 @app.get("/api/v1/scenes/{scene_id}/environment")
@@ -1075,14 +1090,11 @@ def history(scene_id: str):
     meta = apollo_scene(scene_id) if scene_id not in original.ALLOWED_SCENE_KEYS else {}
     try:
         archived = historical(RESEARCH, scene_id)
-        portable = BASE / ".local/frozen-history.json"
-        if not archived and meta and portable.is_file():
-            bundle_row = json.loads(portable.read_text(encoding="utf-8")).get(scene_id)
-            if bundle_row and bundle_row["record_sha256"] == meta["record_sha256"]:
-                archived = [
-                    {**run, "source": "展机冻结摘要 · " + run["source"]}
-                    for run in bundle_row["runs"]
-                ]
+        portable = RESEARCH / "frozen-history.json" if LIBRARY else BASE / ".local/frozen-history.json"
+        if not archived and meta:
+            archived = projected_history(portable, scene_id, meta["record_sha256"])
+            if not LIBRARY:
+                archived = [{**run, "source": "展机冻结摘要 · " + run["source"]} for run in archived]
         history_warning = None
     except (OSError, ValueError, KeyError):
         archived = []

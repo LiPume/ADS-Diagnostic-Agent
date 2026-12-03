@@ -78,6 +78,7 @@ import {
   type ApolloChartTab,
   type ApolloModuleTab,
 } from "./ApolloCockpitPanels";
+import { CaseCredits } from "./CaseCredits";
 import { ModelSettingsModal, ModelStatusPill } from "./ModelSettingsModal";
 import { EvidenceChainGraph, type ModuleNodeId } from "./EvidenceChainGraph";
 import { renderScenePreview } from "./Plots";
@@ -369,6 +370,7 @@ export default function ProductRoot() {
   }, [allUnifiedScenes, sceneFilter]);
 
   const displayedScenes = useMemo(() => {
+    if (cloudDemo) return filteredScenes;
     if (filteredScenes.some((s) => s.id === selectedSceneId)) return filteredScenes;
     const active = allUnifiedScenes.find((s) => s.id === selectedSceneId);
     return active ? [active, ...filteredScenes] : filteredScenes;
@@ -377,9 +379,9 @@ export default function ProductRoot() {
   const selectedEntry = useMemo(
     () =>
       allUnifiedScenes.find((s) => s.id === selectedSceneId) ??
+      (cloudDemo ? allUnifiedScenes.find(scene => scene.category !== "user_import") : undefined) ??
       allUnifiedScenes[0] ??
-      (cloudDemo ? {...LEGACY_ROAD_SCENE, id: "demo-straight", sourceKind: "apollo" as const,
-        label: "自制合成演示 · 直道跟车", videoFile: ""} : LEGACY_ROAD_SCENE),
+      (cloudDemo ? {...LEGACY_ROAD_SCENE, id: "", label: "等待加载场景目录", videoFile: ""} : LEGACY_ROAD_SCENE),
     [allUnifiedScenes, selectedSceneId],
   );
 
@@ -399,7 +401,7 @@ export default function ProductRoot() {
 
   // Sync URL query cleanly on scene change (no page reload, unified single app!)
   useEffect(() => {
-    if (viewPhase === "site") return;
+    if (viewPhase === "site" || !selectedEntry.id) return;
     if (initialSceneParam && selectedSceneId === initialSceneParam && selectedEntry.id !== initialSceneParam) return;
     const u = new URL(window.location.href);
     u.searchParams.set("scene", selectedEntry.id);
@@ -583,7 +585,7 @@ export default function ProductRoot() {
 
   // Load nuScenes bundle whenever a nuScenes scene is active
   useEffect(() => {
-    if (isApollo) return;
+    if (isApollo || !selectedEntry.id) return;
     clearMapCanvasBitmap(mapCanvasRef.current);
     setTelemetry([]);
     setPerception([]);
@@ -1840,12 +1842,19 @@ export default function ProductRoot() {
             type="button"
             className={sceneFilter === key ? "is-active" : ""}
             aria-pressed={sceneFilter === key}
-            onClick={() => setSceneFilter(key)}
+            onClick={() => {
+              setSceneFilter(key);
+              if (cloudDemo && key !== "all" && selectedEntry.category !== key) {
+                const first = allUnifiedScenes.find(scene => scene.category === key);
+                if (first) setSelectedSceneId(first.id);
+              }
+            }}
           >
             {label}
           </button>
         ))}
       </div>
+      {cloudDemo && <CaseCredits />}
     </div>
   );
 

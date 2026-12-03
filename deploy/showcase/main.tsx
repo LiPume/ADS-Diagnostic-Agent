@@ -9,7 +9,7 @@ import "./product/product.css";
 import "./styles.css";
 import "./password.css";
 
-const workbench = "/driveguard/app?cockpit=1&source=apollo&scene=demo-offset";
+const workbench = "/driveguard/app?cockpit=1&source=apollo";
 const session = "/driveguard/session";
 const noop = () => {};
 

@@ -3429,3 +3429,11 @@
   }
   .unified-timeline__win-btn { grid-column: 6 / -1; justify-self: end; width: max-content; max-width: 100%; }
 }
+
+.case-credits-link { background: transparent; color: inherit; border: 0; text-decoration: underline; cursor: pointer; font: inherit; }
+.case-credits { max-width: min(38rem, 90vw); max-height: 80vh; overflow: auto; margin: auto; padding: 1.5rem; border: 1px solid #587571; border-radius: .7rem; color: #edf4f3; background: #102729; }
+.case-credits::backdrop { background: #061817a8; }
+.case-credits h3 { margin: 1rem 0 .4rem; }
+.case-credits p { line-height: 1.6; }
+.case-credits a { color: #d6ef7b; }
+.case-credits button { margin-top: 1rem; padding: .4rem .8rem; }

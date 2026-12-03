@@ -42,3 +42,22 @@ sqlite3 /var/lib/driveguard/state/demo_usage.sqlite3 'select day,count(*),count(
 - 生产浏览器烟测采用 DG_TEST_ORIGIN、DG_TEST_PASSWORD_FILE 两个环境变量，在已安装前端依赖的 Mac 执行 node deploy/browser-smoke.cjs。默认验证公开证书链。本机 127.0.0.1:18443 的夹具使用独立内部 CA。公网测试地址包含 /driveguard/。
 
 既有 Basic 登录站点首次切换时，先将匹配的 ADS_DEMO_PASSWORD_HASH 添加到服务器环境文件并备份，再更新版本，执行 deploy/switch-showcase-edge。回退到旧封面版本时将该命令输出的 Caddy.routes 备份恢复到 /etc/driveguard/Caddy.routes，验证并 reload Caddy，随后执行 activate rollback。
+
+## 独立案例库与首发顺序
+
+在 Mac 使用项目 Python 3.12。以下命令从实际 Record、冻结清单、索引和转换资产构建私有库。--only 后填写完整目标集合，省略时包含本机完整库。权限文件在 Git 外保存，每个场景 ID 对应一条许可依据。
+
+```sh
+python3 deploy/assets.py .local/library --only scene07 default
+export DG_SSH="$PWD/.local/hk-ssh"
+deploy/assets check .local/library
+deploy/assets stage .local/library --approved .local/permissions.json
+# 正式合并后发布指定正式版本，更新 DriveGuard 专属反代
+./deploy/update <完整正式提交号>
+"$DG_SSH" 'bash -s' < deploy/switch-showcase-edge
+deploy/assets activate <stage输出的清单SHA256>
+deploy/assets verify
+deploy/assets list
+```
+
+增量安装与修复采用同一份完整目标清单，分别运行 deploy/assets install 或 repair，参数同 stage。精确移除案例需用减去目标 ID 的新清单并传 --remove ID。资产回退用 deploy/assets rollback，程序回退用 "$DG_SSH" '/srv/driveguard/activate rollback'。首次发布前应记录旧 Caddy.routes 备份并在跨版本回退时恢复。真实用户上传、报告与用量保存在独立状态目录。已识别的合成夹具用 deploy/retire-demo-fixtures.py 先只读核验；仅在替换库验收后停 DriveGuard 执行 --apply，保留脚本输出的可恢复备份，再启动服务。

@@ -57,7 +57,17 @@ route {
     }
     @case path_regexp ^/(scenes\.json|((scenes/[a-z0-9-]+/)?(sample\.mp4|(telemetry|perception|dataset-meta)\.json))|scenes/[a-z0-9-]+/lidar/(index\.json|frames/[0-9]+\.bin))$
     handle @case {
-        root * /srv/driveguard/cases/public
+        # An installed library is a complete, versioned manifest and media tree.
+        @installed file {
+            root /srv/driveguard/libraries/current/public
+            try_files /scenes.json
+        }
+        root @installed /srv/driveguard/libraries/current/public
+        @legacy not file {
+            root /srv/driveguard/libraries/current/public
+            try_files /scenes.json
+        }
+        root @legacy /srv/driveguard/cases/public
         file_server
     }
     handle /assets/* {

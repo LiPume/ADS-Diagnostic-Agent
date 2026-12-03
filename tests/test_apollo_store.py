@@ -155,3 +155,28 @@ def test_frozen_stop_retraction_static_motion_input_loss_and_control_reference(c
     assert row["plan_accel_mps2"] == pytest.approx(-4)
     assert row["control_speed_ref"] == pytest.approx(10)
     assert row["control_accel_ref"] == pytest.approx(1)
+
+
+def test_installed_and_imported_indexes_have_separate_storage(tmp_path):
+    raw = tmp_path / "fixture.record"
+    tiny_record(raw)
+    library = tmp_path / "version" / "apollo"
+    indexed = ApolloStore(library, tmp_path)
+    indexed.build(raw, "scene03")
+    (library / "maps").mkdir()
+    (library / "maps/scene03.json").write_text('{"available":false}')
+    (library / "scene03.config.json").write_text('{"ego_geometry":{"length":4.5,"width":2}}')
+
+    store = ApolloStore(tmp_path / "uploads", tmp_path, builtin_dir=library)
+    store.build(raw, "import-abc")
+    assert [s["id"] for s in store.list_scenes()] == ["import-abc", "scene03"]
+    assert store.has_portable_map("scene03")
+    assert store.get_scene_geometry("scene03")["length"] == 4.5
+    assert store.frame("scene03", 0)["chassis"]["speed_mps"] == 0
+    with pytest.raises(ValueError, match="只读"):
+        store.build(raw, "scene03")
+    with pytest.raises(ValueError, match="只读"):
+        store.save_scene_geometry("scene03", 3, 2)
+    with pytest.raises(ValueError, match="只读"):
+        store.save_scene_map("scene03", {})
+    assert not (store.cache / "scene03.sqlite").exists()

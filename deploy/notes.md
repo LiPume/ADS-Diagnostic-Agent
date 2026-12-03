@@ -41,3 +41,5 @@
 - 1440×900 与 1920×1080 均验证导航跳转、错码提示、正确密码、工作台刷新、三维画布、HTTP 数据与 WebSocket 回放。未登录 API 和 WebSocket 握手返回 401，已登录访客管理接口返回 403。第一轮发现 WebSocket 校验子请求继承 Upgrade，修正后两种尺寸均通过。
 - 新登录方式仅需密码，HTTPS 会话有效 12 小时。本次验收未提交付费作业，既有账本为 4 次、30234 Token。回归测试 68 项通过。
 - 股票健康接口为 200，股票进程 PID 33761。切换前独立配置备份为 /etc/driveguard/showcase-backup.rLhar6ih/Caddy.routes，服务环境备份为 /etc/driveguard/password-backup.tQf2NkuF/server.env。第二次路由切换备份为 /etc/driveguard/showcase-backup.ubyHXHU9/Caddy.routes。
+
+2026-12-03 最终集成候选基于正式 d801e53。原生产仍为 32826c5。15 例资产清单 5c72f33f8004d4f54c1f7a338e66119160d2067b2f02d044b530f5d59f656ea7 已在香港服务器暂存并完成逐文件校验，2421 个运行文件共 3628815556 字节。完整本地库 22 例在 Mac 本地模式与独立资产模式的语义摘要逐项一致。外网双分辨率检查针对当前生产版本。合成夹具 7 个文件及 3 份验收报告已核对，实际清理等待替换库公网验收。

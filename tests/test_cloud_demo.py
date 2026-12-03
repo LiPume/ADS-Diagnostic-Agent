@@ -114,3 +114,14 @@ def test_upload_admission_quota_and_staging(tmp_path):
     (cache / ".cloud-parse-stale").mkdir()
     cloud_import.prune_staging(raw, cache)
     assert not (cache / ".cloud-parse-stale").exists() and (raw / "import-1").exists()
+
+
+def test_projected_history_belongs_to_indexed_record(tmp_path):
+    from server.history import projected_history
+    bundle = tmp_path / "frozen-history.json"
+    runs = [{"origin":"historical", "source":"reports/hint_reproduction/scene01", "sha256":"test"}]
+    bundle.write_text(json.dumps({"scene01": {"record_sha256":"index-fingerprint", "runs":runs}}))
+    assert projected_history(bundle, "scene01", "index-fingerprint") == runs
+    assert projected_history(bundle, "absent", "index-fingerprint") == []
+    with pytest.raises(ValueError, match="SHA-256"):
+        projected_history(bundle, "scene01", "another-fingerprint")
