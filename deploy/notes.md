@@ -32,3 +32,12 @@
 - 公网 Chrome 通过文件选择器接受共享环境提示后上传 419172 字节的自制 Record，成功解析并读取帧，子进程解析 364 ms，峰值 RSS 96048 KiB。8 MiB 超限声明被 413 拦截。普通访客无法下载服务器的原始 Record。上传与解析同时限 1 个，存储预算 256 MiB，最多 8 个上传目录，CPU、内存、文件上限及清理规则见 README.md。
 - 已运行真实一键更新。首次健康检查因空清单继承 0600 被中止；修正清单读取权限后通过。演练过从 c431d80 回滚至 558d7fd 并恢复 c431d80。最终版本当前回滚目标是 4fd05c1。对 DriveGuard 主进程单独发 SIGKILL，systemd 自动重启（NRestarts=1），外网两份导出报告与重启前逐字段相同。未重启整台共享主机。
 - 最终本机回归用 ADS_TEST_INSTALLED=1 并指定已安装的本地案例根目录运行 python -m pytest -q tests server/tests，68 passed，1 条 Starlette/AnyIO 弃用提示。生产发布实际执行 tsc -b 和 vite build。Vite 提示主包超过 500 kB，公网回放性能见上。真实付费测试只在诊断版本上执行一次，后续上传适配保留同一诊断代码，避免重复计费。
+
+## 原首页与密码入口修正
+
+公网程序提交 32826c503e56b02c43ed8ed4d537289b5515f108，替换早先的独立封面。介绍页采用原 ProjectSite、品牌图片及道路视频。服务器视频与 Mac 文件 SHA-256 一致，为 3c1ca5b440d717d94fb6cb9a6ec849c759baa7c62b2f85ccfb9634c181464cdd。公开变更仅针对原介绍页使用的素材。
+
+- 全新 Chrome 会话验证匿名首屏、原视频实际播放（1600×900）、滚轮下滑和上滑。浏览介绍时记录到的 8 个响应均成功，未访问工作台 API 或会话接口。
+- 1440×900 与 1920×1080 均验证导航跳转、错码提示、正确密码、工作台刷新、三维画布、HTTP 数据与 WebSocket 回放。未登录 API 和 WebSocket 握手返回 401，已登录访客管理接口返回 403。第一轮发现 WebSocket 校验子请求继承 Upgrade，修正后两种尺寸均通过。
+- 新登录方式仅需密码，HTTPS 会话有效 12 小时。本次验收未提交付费作业，既有账本为 4 次、30234 Token。回归测试 68 项通过。
+- 股票健康接口为 200，股票进程 PID 33761。切换前独立配置备份为 /etc/driveguard/showcase-backup.rLhar6ih/Caddy.routes，服务环境备份为 /etc/driveguard/password-backup.tQf2NkuF/server.env。第二次路由切换备份为 /etc/driveguard/showcase-backup.ubyHXHU9/Caddy.routes。
