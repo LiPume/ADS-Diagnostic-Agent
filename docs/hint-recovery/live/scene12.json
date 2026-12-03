@@ -1,0 +1,90 @@
+{
+  "scene": "scene12",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 60.000547107,
+    "target_id": null
+  },
+  "record_sha256": "a0c07fefdd4e9a044dcf4fde01aec3d8c7abfe2e18912b3099b3c7d01c3bdcb0",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "d323f1654c1344fda0bb6cd2a6cbdc97",
+  "agent_status": "incomplete",
+  "root": null,
+  "candidates": [
+    {
+      "module": "Prediction",
+      "evidence_ids": [
+        "E0005"
+      ],
+      "role": "PRIMARY_CANDIDATE",
+      "score": 88
+    },
+    {
+      "module": "Control",
+      "evidence_ids": [
+        "E0001",
+        "E0003"
+      ],
+      "role": "SECONDARY_OR_PROPAGATED",
+      "score": 86
+    },
+    {
+      "module": "Planning",
+      "evidence_ids": [
+        "E0030",
+        "E0031",
+        "E0046"
+      ],
+      "role": "SECONDARY_OR_PROPAGATED",
+      "score": 85
+    }
+  ],
+  "agent_candidate": null,
+  "evidence_ids": [],
+  "reason": [
+    "模型输出未通过诊断结构校验：List should have at most 8 items after validation, not 11"
+  ],
+  "calls": [
+    [
+      "success",
+      7759,
+      168,
+      7927
+    ],
+    [
+      "success",
+      10864,
+      154,
+      11018
+    ],
+    [
+      "success",
+      14632,
+      1845,
+      16477
+    ]
+  ],
+  "tools": [
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    }
+  ]
+}

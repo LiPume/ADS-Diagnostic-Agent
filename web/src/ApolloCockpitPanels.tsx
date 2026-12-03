@@ -1030,9 +1030,7 @@ export function ApolloReportSummaryStrip({
   const stl = report.stl_monitor;
   const skills = report.hint_skills ?? [];
   const isAgent = report.mode === "agent" && agent?.status === "completed";
-  const rawTopModule = isAgent
-    ? agent.root_cause_module || null
-    : report.candidates[0]?.module || null;
+  const rawTopModule = (isAgent && agent.root_cause_module) || report.candidates[0]?.module || null;
   const topModule = rawTopModule ? moduleToZh(rawTopModule) : "根因未确定";
   const verdicts = (stl?.rules ?? []).map(stlVerdict);
   const stlViolated = verdicts.filter((v) => v === "FAIL").length;
@@ -1052,7 +1050,7 @@ export function ApolloReportSummaryStrip({
           <span>疑似故障模块</span>
           <strong>{topModule}</strong>
           <small>
-            {isAgent
+            {isAgent && agent.root_cause_module
               ? `模型自评 ${fmt(agent.confidence == null ? null : agent.confidence * 100, 0, "%")}`
               : report.candidates.length > 1
                 ? `共 ${report.candidates.length} 个重点排查模块`
@@ -1062,7 +1060,9 @@ export function ApolloReportSummaryStrip({
 
         <div className="dg-report-kpi">
           <span>诊断方式</span>
-          <strong>{isAgent ? "智能体深度诊断" : "离线规约诊断"}</strong>
+          <strong>{isAgent ? "智能体深度诊断" : report.mode === "agent"
+            ? agent?.status === "incomplete" ? "智能体未完成" : "根因待核验"
+            : "离线规约诊断"}</strong>
           <small>
             {isAgent
               ? `${agent.provider ?? ""} · ${agent.model}`
@@ -1185,7 +1185,7 @@ export function ApolloReportSummaryStrip({
           </details>
         )}
 
-        {isAgent && (
+        {report.mode === "agent" && agent && (
           <details className="dg-accordion">
             <summary>
               <Bot size={15} aria-hidden="true" />

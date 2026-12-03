@@ -124,3 +124,80 @@ def test_dynamic_query_returns_citable_exact_message(monkeypatch):
 def test_query_cannot_escape_scope(name, args):
     with pytest.raises(ValueError):
         agent._validate_tool_args(name, args, EvidenceRegistry("case", 1., 2., 88))
+
+
+def test_window_without_planning_keeps_count_and_never_invents_message():
+    skill = {"skill": "planning-feasibility", "failure_reason": "missing_planning_topic"}
+    row, = build_grounded_evidence({}, {}, {"skills": [skill]}, 3., 4., scene_id="no-plan")
+    assert row["coverage"] == {"message_count": 0, "start_s": 3., "end_s": 4.}
+    assert row["record_ns"] is None and row["seq"] is None
+    registry = EvidenceRegistry("no-plan", 3., 4., None)
+    ref = registry.register(row)
+    with pytest.raises(ValueError, match="异常证据"):
+        validate_citations(registry, diagnosis("Planning", [ref]), [])
+
+
+@pytest.mark.parametrize("response", ["repaired", "unverified", "candidate", "malformed"])
+def test_budgeted_correction_preserves_observations_and_rechecks_final_json(monkeypatch, response):
+    reg = EvidenceRegistry("probe", 0., 2., None)
+    # Realistic number of references in the longer provider submissions.
+    for n in range(28):
+        reg.register(obs(seq=n, record_ns=str(1_000_000_000 + n)))
+    evidence = reg.rows.copy()
+    refs = list(reg.by_id)
+    turns = []
+
+    class Provider:
+        def __init__(self, **kw):
+            self.chat = SimpleNamespace(completions=self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def create(self, **kw):
+            turns.append(kw["messages"][-1]["content"])
+            if len(turns) == 1:
+                name = "inspect_module_window"
+                args = dict(module="Planning", start_s=0., end_s=2.)
+            else:
+                fixed = response in ("repaired", "malformed") and len(turns) == 3
+                stage = "Prediction" if fixed else "Planning"
+                args = diagnosis("Prediction", refs, [(stage, refs[:13])]).model_dump()
+                if len(turns) == 3:
+                    if response == "malformed":
+                        assert "JSON" in turns[-1]
+                    else:
+                        assert json.loads(turns[-1])["evidence_by_module"]["Prediction"] == refs
+                    if response == "candidate":
+                        args.update(root_cause_module=None, candidate_module="Prediction", causal_chain=[])
+                    msg = SimpleNamespace(content=json.dumps(args), tool_calls=[])
+                    return SimpleNamespace(choices=[SimpleNamespace(message=msg)], usage=None)
+                name = "submit_final_diagnosis"
+            arguments = "{" if response == "malformed" and len(turns) == 2 else json.dumps(args)
+            fn = SimpleNamespace(name=name, arguments=arguments)
+            msg = SimpleNamespace(content=None, tool_calls=[SimpleNamespace(id=name, function=fn)])
+            return SimpleNamespace(choices=[SimpleNamespace(message=msg)], usage=None)
+
+    monkeypatch.setattr(agent, "OpenAI", Provider)
+    monkeypatch.setattr(agent, "inspect_module_window", lambda *args: {
+        "module": "Planning", "samples": [{"seq": 31, "record_ns": "1000000100", "t_s": 1.0000001}]})
+    result = agent.run_hint_agent(
+        db=None, info=dict(id="probe", duration_s=2.), start_s=0., end_s=2., target_id=None,
+        stl_result={}, skill_bundle={}, evidence_list=evidence,
+        credentials=dict(api_key="fixture-key", base_url="http://localhost", model="fixture", provider="test", id="test"),
+        config_store=SimpleNamespace(record_usage=lambda **kw: None), settings={"max_agent_steps": 3},
+        cancelled=lambda: False)
+    assert len(turns) == result["usage"]["calls"] == 3
+    assert evidence[-1]["tool_observations"][0]["tool"] == "inspect_module_window"
+    if response in ("repaired", "malformed"):
+        assert result["status"] == "completed" and result["root_cause_module"] == "Prediction"
+        assert result["evidence_ids"] == refs and len(result["causal_chain"][0]["evidence_ids"]) == 13
+    elif response == "candidate":
+        assert result["status"] == "completed" and result["root_cause_module"] is None
+        assert result["confidence"] is None and result["candidate"]["evidence_ids"] == refs
+    else:
+        assert result["status"] == "pending_verification" and result["root_cause_module"] is None
+        assert result["candidate"]["module"] == "Prediction" and not result["causal_chain"]

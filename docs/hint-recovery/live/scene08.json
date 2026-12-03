@@ -1,0 +1,83 @@
+{
+  "scene": "scene08",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 45.704401774,
+    "target_id": null
+  },
+  "record_sha256": "81d264aa9489494a0dc9ef9eee7c573ecefa59a758999293b20774febe933889",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "962d9673c35845e48e64f605aadec800",
+  "agent_status": "pending_verification",
+  "root": null,
+  "candidates": [
+    {
+      "module": "Planning",
+      "evidence_ids": [
+        "E0004",
+        "E0007",
+        "E0010",
+        "E0012",
+        "E0016",
+        "E0021"
+      ],
+      "role": "UNVERIFIED_HYPOTHESIS",
+      "score": null
+    }
+  ],
+  "agent_candidate": {
+    "module": "Planning",
+    "evidence_ids": [
+      "E0004",
+      "E0007",
+      "E0010",
+      "E0012",
+      "E0016",
+      "E0021"
+    ],
+    "status": "hypothesis"
+  },
+  "evidence_ids": [],
+  "reason": [
+    "根因缺少对应模块的可回放异常证据。"
+  ],
+  "calls": [
+    [
+      "success",
+      3520,
+      118,
+      3638
+    ],
+    [
+      "success",
+      7734,
+      291,
+      8025
+    ],
+    [
+      "success",
+      10715,
+      1441,
+      12156
+    ]
+  ],
+  "tools": [
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "run_diagnostic_skill",
+      "status": "no_observations"
+    }
+  ]
+}

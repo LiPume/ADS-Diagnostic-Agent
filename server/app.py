@@ -473,6 +473,7 @@ def run_job(scene_id, token, progress, cancelled):
             "running",
             f"正在调用 {creds['provider']} / {creds['model']} 执行工具核验与根因推理",
         )
+        call_audit = []
         try:
             with store._connection(scene_id) as db, ExitStack() as stack:
                 if cloud.DEMO:
@@ -493,6 +494,7 @@ def run_job(scene_id, token, progress, cancelled):
                     config_store=model_configs,
                     settings=sys_settings,
                     cancelled=cancelled,
+                    call_audit=call_audit,
                     on_trace=lambda entry: _trace_add_tool(trace_key, entry),
                 )
         except InterruptedError as exc:
@@ -507,24 +509,37 @@ def run_job(scene_id, token, progress, cancelled):
                 exc.message,
                 int((time.perf_counter() - t_step) * 1000),
             )
-            raise RuntimeError(exc.message) from exc
-        rc_raw = agent_result.get("root_cause_module")
-        rc_zh = {"Prediction": "预测模块", "Planning": "规划模块", "Control": "控制模块"}.get(
-            str(rc_raw or ""), str(rc_raw or "证据不足")
-        )
-        _trace_update_step(
-            trace_key,
-            "agent_reasoning",
-            "done",
-            f"完成 {len(agent_result['tool_calls'])} 次工具调用，定位：{rc_zh}",
-            int((time.perf_counter() - t_step) * 1000),
-        )
+            trace = (_trace_snapshot(trace_key) or {}).get("tool_calls", [])
+            candidate = next((row["candidate"] for row in reversed(trace) if row.get("candidate")), None)
+            usage = {"calls": len(call_audit), "total_latency_ms": sum(r["latency_ms"] for r in call_audit)}
+            for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                known = call_audit and all(isinstance(r.get(field), int) for r in call_audit)
+                usage[field] = sum(r[field] for r in call_audit) if known else None
+            agent_result = {
+                "status": "incomplete", "provider": creds["provider"], "model": creds["model"],
+                "root_cause_module": None, "candidate": candidate, "confidence": None,
+                "evidence_ids": [], "causal_chain": [], "tool_calls": trace,
+                "limitations": [exc.message], "error_code": exc.code,
+                "llm_calls": call_audit, "usage": usage,
+                "conclusion": "智能体诊断未完成，以下为已核实的分析结果",
+            }
+        else:
+            rc_raw = agent_result.get("root_cause_module")
+            rc_zh = {"Prediction": "预测模块", "Planning": "规划模块", "Control": "控制模块"}.get(
+                str(rc_raw or ""), str(rc_raw or "证据不足")
+            )
+            _trace_update_step(
+                trace_key,
+                "agent_reasoning",
+                "done",
+                f"完成 {len(agent_result['tool_calls'])} 次工具调用，定位：{rc_zh}",
+                int((time.perf_counter() - t_step) * 1000),
+            )
 
     # Step 6: Report generation
     advance("report", 95)
     t_step = time.perf_counter()
     _trace_update_step(trace_key, "report", "running", "汇总结论与证据并写入本机档案")
-    trace_snap = _trace_snapshot(trace_key)
     report = diagnosis.make_hint_report(
         meta,
         analysis,
@@ -535,15 +550,15 @@ def run_job(scene_id, token, progress, cancelled):
         end,
         target_id,
         agent_result=agent_result,
-        execution_steps=(trace_snap["steps"] if trace_snap else []),
     )
     _trace_update_step(
         trace_key,
         "report",
         "done",
-        "诊断报告已归档",
+        "诊断报告已生成",
         int((time.perf_counter() - t_step) * 1000),
     )
+    report["execution_steps"] = (_trace_snapshot(trace_key) or {}).get("steps", [])
     return report
 
 

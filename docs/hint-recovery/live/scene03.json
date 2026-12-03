@@ -1,0 +1,106 @@
+{
+  "scene": "scene03",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 25.439900659,
+    "target_id": 428
+  },
+  "record_sha256": "3beb4ab990c6deaf53facc3c1b25df9a6a26bc775ba4ca3fe227dd15acb4897e",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "c6c73e65b060458796658f9e68da63cf",
+  "agent_status": "pending_verification",
+  "root": null,
+  "candidates": [
+    {
+      "module": "Prediction",
+      "evidence_ids": [
+        "E0003",
+        "E0004",
+        "E0005"
+      ],
+      "role": "PRIMARY_CANDIDATE",
+      "score": 92
+    },
+    {
+      "module": "Control",
+      "evidence_ids": [
+        "E0002"
+      ],
+      "role": "SECONDARY_OR_PROPAGATED",
+      "score": 75
+    }
+  ],
+  "agent_candidate": {
+    "module": "Prediction",
+    "evidence_ids": [
+      "E0003",
+      "E0004",
+      "E0005",
+      "E0006",
+      "E0008",
+      "E0017"
+    ],
+    "status": "hypothesis"
+  },
+  "evidence_ids": [],
+  "reason": [
+    "跨模块因果环节缺少对应报文的唯一消费引用。"
+  ],
+  "calls": [
+    [
+      "success",
+      3371,
+      230,
+      3601
+    ],
+    [
+      "success",
+      9204,
+      271,
+      9475
+    ],
+    [
+      "success",
+      12849,
+      1573,
+      14422
+    ],
+    [
+      "success",
+      14555,
+      1530,
+      16085
+    ]
+  ],
+  "tools": [
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    }
+  ]
+}

@@ -303,6 +303,17 @@ def build_grounded_evidence(
             )
         )
 
+    # An empty bounded database query has a window anchor, but no message timestamp.
+    for skill in skill_bundle.get("skills") or []:
+        if skill.get("failure_reason") == "missing_planning_topic":
+            raw_items.append({
+                "scene_id": scene_id, "module": "Planning", "source": "planning_topic_coverage",
+                "skill": skill["skill"], "title": "窗口内未记录规划消息",
+                "detail": f"{start:.2f} 至 {end:.2f} 秒的规划消息查询返回 0 条，需核对发布端与采集范围。",
+                "coverage": {"start_s": start, "end_s": end, "message_count": 0},
+                "t_s": start, "target_id": None, "seq": None, "record_ns": None,
+            })
+
     # 3. Non-archived contextual events from window analysis (skip frozen archived_stl!)
     for row in analysis.get("events") or []:
         if row.get("source") == "archived_stl":
@@ -415,6 +426,38 @@ def make_hint_report(
         mode = "offline"
         engine = "hint-offline-skills-v2"
 
+    if agent_result is not None and not agent_result.get("root_cause_module"):
+        proposed = agent_result.get("candidate")
+        if proposed:
+            match = next((c for c in candidates if c["module"] == proposed["module"]), None)
+            if match:
+                candidates.remove(match)
+                candidates.insert(0, match)
+            else:
+                candidates.insert(0, {"module": proposed["module"], "evidence_ids": proposed["evidence_ids"],
+                                      "role": "UNVERIFIED_HYPOTHESIS", "score": None})
+        mode, engine = "agent", "hint-agent-v2"
+        status_text = ("智能体诊断未完成，以下为已核实的分析结果" if agent_result["status"] == "incomplete"
+                       else "已完成日志分析，根因尚待核验")
+        conclusion = status_text
+        if candidates:
+            primary = candidates[0]
+            rows = {e["id"]: e for e in evidence}
+            first = next((rows[eid] for eid in primary["evidence_ids"] if eid in rows), None)
+            module = MODULE_ZH.get(primary["module"], primary["module"])
+            lead = f"建议优先排查{module}。"
+            conclusion = f"{lead}{status_text}。" if agent_result["status"] == "incomplete" else lead
+            if first:
+                conclusion += f"从 {first['t_s']:.2f} 秒查起：{first['detail']}"
+            if agent_result["status"] != "incomplete":
+                conclusion += f" {status_text}。"
+        conclusion_status = "CANDIDATES" if candidates else "INSUFFICIENT_EVIDENCE"
+        recommendations = [FOLLOWUP[c["module"]] for c in candidates if c["module"] in FOLLOWUP] or [
+            "核对窗口覆盖、模块话题和首条异常前的上游记录。"
+        ]
+        if not is_agent:
+            model_review_compat = {"status": agent_result["status"], "module": None}
+
     samples = analysis.get("samples", [])
     limitations: list[str] = []
     if scene.get("missing_topics"):
@@ -423,7 +466,7 @@ def make_hint_report(
         limitations.append("当前日志未绑定高精地图，路口/停止线/信号灯相关 STL 规约已自动跳过。")
     if stl_result.get("geometry_note"):
         limitations.append(stl_result["geometry_note"])
-    if is_agent and agent_result.get("limitations"):
+    if agent_result and agent_result.get("limitations"):
         limitations.extend(agent_result["limitations"])
     if not limitations:
         limitations.append("离线与智能体结论基于当前记录日志核验，事故最终因果责任仍需闭环干预复现。")
@@ -447,6 +490,9 @@ def make_hint_report(
         hint_skills=skill_bundle.get("skills") or [],
         gates_triggered=skill_bundle.get("gates_triggered") or [],
         agent_diagnosis=agent_result,
+        verified_receipts=[{"evidence_id": e["id"], **e["receipt"]} for e in evidence
+                           if (e.get("receipt") or {}).get("status") == "matched"],
+        analysis_status="completed",
         execution_steps=execution_steps or [],
         trajectory_control=dict(
             sample_count=len(samples),
