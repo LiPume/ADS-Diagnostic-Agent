@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Run on Mac. DG_SSH is a trusted SSH wrapper accepting the remote command as its argument.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+build_only=0
+if [[ ${1:-} == --build ]]; then build_only=1; shift; fi
+ref=${1:?usage: deploy/update [--build] COMMIT_OR_VERSION_TAG}
+cd "$repo"
+mkdir -p .local/releases
+if (( build_only )); then
+    rev=$(git rev-parse --verify --end-of-options "$ref^{commit}")
+else
+    : "${DG_SSH:?set DG_SSH to the pinned host SSH wrapper}"
+    [[ $ref =~ ^[0-9a-f]{40}$ || $ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        { echo "Production requires a full commit ID or version tag" >&2; exit 2; }
+    git fetch --no-tags origin product-v1
+    official=$(git rev-parse 'FETCH_HEAD^{commit}')
+    if [[ $ref == v* ]]; then
+        git fetch --no-tags origin "refs/tags/$ref"
+        rev=$(git rev-parse 'FETCH_HEAD^{commit}')
+    else
+        rev=$ref
+    fi
+    git merge-base --is-ancestor "$rev" "$official" ||
+        { echo "Revision has not been merged to product-v1" >&2; exit 2; }
+fi
+stage=$(mktemp -d "$repo/.local/releases/build.XXXXXXXX")
+trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$stage"' EXIT
+git archive "$rev" | tar -xf - -C "$stage"
+up=${AUTODRIVE_ROOT:-"$repo/upstream"}
+# Prepare from tracked upstream objects; exclude local overlays, credentials and case assets.
+git clone -q --no-checkout "$up" "$stage/upstream"
+git -C "$stage/upstream" checkout -q --detach 50de09110f7636a1756923258289ee93bf5d4383
+python3 "$stage/web/prepare.py" --upstream "$stage/upstream"
+python3 "$stage/deploy/prepare-frontend.py" "$stage/.local/frontend"
+front="$stage/.local/frontend"
+cache=${DG_NODE_CACHE:-}
+if [[ -n $cache && -r $cache/.product-deps && $(cat "$cache/.product-deps") == "$(shasum -a 256 "$front/package-lock.json" | awk '{print $1}')" ]]; then
+    cp -R "$cache" "$front/node_modules"
+else
+    (cd "$front" && npm ci --no-audit --no-fund)
+fi
+(cd "$front" && env -i PATH="$PATH" HOME="$HOME" VITE_DRIVEGUARD_DEMO=1 npm run build -- --base /driveguard/)
+# Only the original introduction assets are public in this independent entry bundle.
+video=${DG_SHOWCASE_VIDEO:-"$repo/../product-v1/.local/frontend/public/sample.mp4"}
+[[ -r $video ]] || { echo "Set DG_SHOWCASE_VIDEO to the original homepage sample.mp4" >&2; exit 1; }
+[[ $(shasum -a 256 "$video" | cut -d' ' -f1) == 3c1ca5b440d717d94fb6cb9a6ec849c759baa7c62b2f85ccfb9634c181464cdd ]] ||
+    { echo "Unexpected homepage video" >&2; exit 1; }
+for asset in "$front/public/"*; do unlink "$front/dist/$(basename "$asset")"; done
+pkg="$stage/package"
+mkdir -p "$pkg/upstream" "$pkg/entry"
+cp "$stage/deploy/showcase/"* "$front/src/"
+(cd "$front" && env -i PATH="$PATH" HOME="$HOME" VITE_DRIVEGUARD_DEMO=1 ./node_modules/.bin/tsc -b &&
+    env -i PATH="$PATH" HOME="$HOME" VITE_DRIVEGUARD_DEMO=1 ./node_modules/.bin/vite build --base /driveguard/intro/ --outDir "$pkg/entry")
+for asset in "$front/public/"*; do
+    case "$(basename "$asset")" in
+        driveguard-mark.png|closing-brand-art.png|closing-road-no-tree.webp|terrain-fallback.webp|favicon.svg) ;;
+        *) unlink "$pkg/entry/$(basename "$asset")";;
+    esac
+done
+cp "$video" "$pkg/entry/road.mp4"
+cp "$stage/deploy/Caddy.routes" "$pkg/Caddy.routes"
+cp "$stage/"*.py "$stage/requirements.lock" "$pkg/"
+cp -R "$stage/server" "$stage/.local/frontend/dist" "$pkg/"
+git -C "$stage/upstream" archive HEAD backend harness/src | tar -xf - -C "$pkg/upstream"
+printf '%s\n' "$rev" > "$pkg/REVISION"
+COPYFILE_DISABLE=1 tar -czf "$stage/release.tgz" -C "$pkg" .
+if (( build_only )); then
+    mv "$stage/release.tgz" "$repo/.local/releases/$rev.tgz"
+    echo "$repo/.local/releases/$rev.tgz"
+    exit 0
+fi
+"$DG_SSH" "/srv/driveguard/activate $rev" < "$stage/release.tgz"

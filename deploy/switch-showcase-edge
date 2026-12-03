@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Run once after activating the first password-form release on an existing host.
+set -euo pipefail
+cfg=/etc/driveguard/Caddy.routes
+main=/etc/caddy/Caddyfile
+root=/srv/driveguard/current
+test -s "$root/entry/road.mp4"
+test -s "$root/Caddy.routes"
+exec 9>/etc/driveguard/publish.lock
+flock -n 9
+backup=$(mktemp -d /etc/driveguard/showcase-backup.XXXXXXXX)
+cp -p "$cfg" "$backup/Caddy.routes"
+echo "DriveGuard route backup $backup/Caddy.routes"
+rollback() {
+    trap - ERR
+    cp -p "$backup/Caddy.routes" "$cfg"
+    caddy validate --adapter caddyfile --config "$main" && systemctl reload caddy
+    exit 1
+}
+trap rollback ERR
+install -m640 -g caddy "$root/Caddy.routes" "$cfg"
+caddy validate --adapter caddyfile --config "$main"
+systemctl reload caddy
+origin=https://8.217.211.34
+curl -fsS --retry 2 "$origin/api/v1/health" >/dev/null
+curl -fsS "$origin/driveguard/intro/favicon.svg" >/dev/null
+test "$(curl -s -o /dev/null -w '%{http_code}' "$origin/driveguard/api/v1/scenes")" = 401
+trap - ERR

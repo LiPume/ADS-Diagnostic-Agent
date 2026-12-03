@@ -94,6 +94,12 @@ def sanitize_error_text(text: str, secret: str = "") -> str:
 
 
 def classify_openai_error(exc: Exception, secret: str = "") -> tuple[str, str]:
+    from .cloud import DemoLimit
+    cause = exc
+    while cause is not None:
+        if isinstance(cause, DemoLimit):
+            return "demo_limit", str(cause)
+        cause = cause.__cause__
     raw = sanitize_error_text(str(exc), secret)
     low = raw.lower()
     if isinstance(exc, AuthenticationError) or "invalid_api_key" in low or "authentication" in low or "401" in low:

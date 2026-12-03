@@ -777,7 +777,7 @@ export function ApolloDiagnosisActionPanel({
   diagnosisMode: "offline" | "agent";
   onDiagnosisModeChange: (m: "offline" | "agent") => void;
   modelSnapshot: ModelConfigSnapshot | null | undefined;
-  onOpenModelSettings: (tab?: "model" | "usage" | "system") => void;
+  onOpenModelSettings?: (tab?: "model" | "usage" | "system") => void;
   jobState: {
     job: Job<Report> | null;
     error: string;
@@ -857,14 +857,14 @@ export function ApolloDiagnosisActionPanel({
               </p>
             </div>
           </div>
-          <button
+          {onOpenModelSettings && <button
             type="button"
             className="dg-btn-ghost dg-btn-sm"
             onClick={() => onOpenModelSettings("model")}
           >
             <Settings size={14} aria-hidden="true" />
             {activeProfile ? "切换 / 管理" : "配置模型"}
-          </button>
+          </button>}
         </div>
 
         {/* Primary Action Row */}
@@ -873,10 +873,11 @@ export function ApolloDiagnosisActionPanel({
             <button
               className="diagnose-button dg-cta-primary"
               type="button"
-              onClick={() => onOpenModelSettings("model")}
+              disabled={!onOpenModelSettings}
+              onClick={() => onOpenModelSettings?.("model")}
             >
               <Cpu size={16} aria-hidden="true" />
-              先配置模型 API
+              {onOpenModelSettings ? "先配置模型 API" : "请联系演示管理员配置模型"}
             </button>
           ) : (
             <button
@@ -987,13 +988,13 @@ export function ApolloDiagnosisActionPanel({
             </div>
             <p>{errText}</p>
             <div className="dg-diag-error-box__actions">
-              <button
+              {onOpenModelSettings && <button
                 type="button"
                 className="dg-btn-secondary dg-btn-sm"
                 onClick={() => onOpenModelSettings("model")}
               >
                 检查模型配置
-              </button>
+              </button>}
               {isAgentMode && (
                 <button
                   type="button"

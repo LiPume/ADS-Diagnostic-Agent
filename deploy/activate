@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Root, on the DriveGuard host. The artifact is supplied on stdin by deploy/update.
+set -euo pipefail
+base=/srv/driveguard
+[[ -d $base/releases && -f /etc/driveguard/server.env && -f /etc/systemd/system/driveguard.service ]]
+exec 9>"$base/update.lock"
+flock -n 9 || { echo "DriveGuard update in progress" >&2; exit 1; }
+previous=$(readlink -f "$base/current" || true)
+[[ -d $previous ]] || previous=
+if [[ ${1:-} == rollback ]]; then
+    release=$(readlink -e "$base/previous")
+    [[ $release == "$base/releases/"* && -x $release/.venv/bin/python ]]
+else
+    [[ ${1:-} =~ ^[0-9a-f]{40}$ ]]
+    rev=$1
+    release=$(mktemp -d "$base/releases/$rev.XXXXXXXX")
+    chmod 755 "$release"
+    tar -xzf - --no-same-owner -C "$release"
+    [[ $(cat "$release/REVISION") == "$rev" ]]
+    # Put the interpreter and packages in this release; never use Stock Radar's venv.
+    "$base/tools/uv" venv --python "$base/python/bin/python3.12" "$release/.venv"
+    UV_CACHE_DIR="$base/uv-cache" "$base/tools/uv" pip install --python "$release/.venv/bin/python" -r "$release/requirements.lock"
+fi
+[[ -r $release/dist/index.html ]]
+swap() {
+    ln -s "$1" "$base/$2.next"
+    mv -Tf "$base/$2.next" "$base/$2"
+}
+healthy() {
+    local result
+    for _ in {1..30}; do
+        if result=$(curl -fsS --max-time 2 http://127.0.0.1:18766/health 2>/dev/null) &&
+           [[ $result == '{"status":"ok"}' ]] && systemctl is-active --quiet driveguard; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+# Hold public traffic until the new worker and its catalog are both readable.
+touch "$base/maintenance"
+backup=$(mktemp -d "$base/pre-update.XXXXXXXX")
+systemctl stop driveguard
+if ! cp -a /var/lib/driveguard/state "$backup/state"; then
+    if [[ -n $previous ]]; then systemctl start driveguard && unlink "$base/maintenance"; fi
+    exit 1
+fi
+recover() {
+    trap - ERR
+    systemctl stop driveguard
+    if [[ -n $previous ]]; then
+        swap "$previous" current
+        mv /var/lib/driveguard/state "$backup/rejected-state"
+        cp -a "$backup/state" /var/lib/driveguard/state
+        if systemctl start driveguard && healthy; then unlink "$base/maintenance"; fi
+    fi
+    exit 1
+}
+trap recover ERR
+swap "$release" current
+systemctl start driveguard
+healthy
+origin=$(sed -n 's/^ADS_PUBLIC_ORIGIN=https:\/\///p' /etc/driveguard/server.env)
+curl -fsS --max-time 20 -H "Host: $origin" -H 'X-DriveGuard-User: demo' \
+    http://127.0.0.1:18766/api/v1/scenes | python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin)["scenes"],list)'
+if [[ -n $previous ]]; then swap "$previous" previous; fi
+unlink "$base/maintenance"
+trap - ERR
+printf 'DriveGuard %s\n' "$(cat "$release/REVISION")"

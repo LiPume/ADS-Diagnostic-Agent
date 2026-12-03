@@ -507,7 +507,8 @@ def run_hint_agent(
                              for item in draft.causal_chain if item.module in ALLOWED_MODULES]
         return None
 
-    with OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s, max_retries=0) as client:
+    with OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s, max_retries=0,
+                http_client=credentials.get("http_client")) as client:
         for step_idx in range(1, max_steps + 1):
             if cancelled():
                 raise InterruptedError("用户取消诊断")

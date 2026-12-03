@@ -1,0 +1,87 @@
+route {
+    handle_path /intro/* {
+        root * /srv/driveguard/current/entry
+        header Cache-Control "public, max-age=3600"
+        header X-Content-Type-Options nosniff
+        encode zstd gzip
+        file_server
+    }
+    handle /session {
+        request_body {
+            max_size 1KB
+        }
+        rewrite * /_demo_session
+        reverse_proxy 127.0.0.1:18766 {
+            header_up -Authorization
+            header_up -X-DriveGuard-User
+            header_up X-DriveGuard-Peer {remote_host}
+        }
+    }
+    @basic header Authorization Basic*
+    route @basic {
+        import /etc/driveguard/caddy-auth
+    }
+    @cookie not header Authorization Basic*
+    forward_auth @cookie 127.0.0.1:18766 {
+        uri /_demo_session
+        # Session verification is always an ordinary GET, including for a WebSocket handshake.
+        header_up -Upgrade
+        header_up -Connection
+        header_up -Sec-WebSocket-*
+        header_up -Authorization
+    }
+    header X-Content-Type-Options nosniff
+    header Referrer-Policy same-origin
+    header X-Frame-Options DENY
+    header Cache-Control "private, no-store"
+    encode zstd gzip
+    @upload path /api/v1/imports
+    request_body @upload {
+        max_size 8MiB
+    }
+    @other not path /api/v1/imports
+    request_body @other {
+        max_size 256KB
+    }
+    @maintenance file {
+        root /srv/driveguard
+        try_files /maintenance
+    }
+    respond @maintenance 503
+    @api path /api/* /ws
+    handle @api {
+        reverse_proxy 127.0.0.1:18766 {
+            header_up -Authorization
+            header_up X-DriveGuard-User demo
+        }
+    }
+    @case path_regexp ^/(scenes\.json|((scenes/[a-z0-9-]+/)?(sample\.mp4|(telemetry|perception|dataset-meta)\.json))|scenes/[a-z0-9-]+/lidar/(index\.json|frames/[0-9]+\.bin))$
+    handle @case {
+        # An installed library is a complete, versioned manifest and media tree.
+        @installed file {
+            root /srv/driveguard/libraries/current/public
+            try_files /scenes.json
+        }
+        root @installed /srv/driveguard/libraries/current/public
+        @legacy not file {
+            root /srv/driveguard/libraries/current/public
+            try_files /scenes.json
+        }
+        root @legacy /srv/driveguard/cases/public
+        file_server
+    }
+    handle /assets/* {
+        header Cache-Control "private, max-age=31536000, immutable"
+        root * /srv/driveguard/current/dist
+        file_server
+    }
+    handle {
+        root * /srv/driveguard/current/dist
+        @page {
+            not path *.*
+            header Accept *text/html*
+        }
+        rewrite @page /index.html
+        file_server
+    }
+}

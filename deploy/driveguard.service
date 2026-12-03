@@ -1,0 +1,30 @@
+[Unit]
+Description=DriveGuard demonstration API
+After=network-online.target
+
+[Service]
+Type=simple
+User=driveguard
+Group=driveguard
+WorkingDirectory=/srv/driveguard/current
+EnvironmentFile=/etc/driveguard/server.env
+Environment=ADS_CLOUD_DEMO=1 ADS_STATE_DIR=/var/lib/driveguard/state ADS_CACHE_DIR=/var/lib/driveguard/apollo ADS_RESEARCH_ROOT=/var/lib/driveguard/research ADS_PUBLIC_ROOT=/srv/driveguard/cases/public
+Environment=AUTODRIVE_PUBLIC_ROOT=/srv/driveguard/cases/public OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/srv/driveguard/current/.venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 18766 --workers 1 --no-access-log --no-proxy-headers --ws-max-size 65536 --timeout-keep-alive 10 --timeout-graceful-shutdown 30
+Restart=on-failure
+RestartSec=3
+UMask=0077
+StateDirectory=driveguard
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+TasksMax=64
+Nice=10
+CPUQuota=90%
+MemoryHigh=550M
+MemoryMax=750M
+TimeoutStopSec=50
+
+[Install]
+WantedBy=multi-user.target

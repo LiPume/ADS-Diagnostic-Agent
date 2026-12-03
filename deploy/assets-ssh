@@ -1,0 +1,6 @@
+#!/bin/sh
+# rsync supplies its placeholder host before the remote command.
+set -eu
+test "$1" = driveguard
+shift
+exec "${DG_SSH:?Set DG_SSH to the pinned host wrapper}" "$@"

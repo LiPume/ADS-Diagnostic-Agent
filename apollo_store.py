@@ -59,7 +59,8 @@ def valid_time(t):
 
 
 class ApolloStore:
-    def __init__(self, cache_dir=None, research_root=None):
+    def __init__(self, cache_dir=None, research_root=None, builtin_dir=None):
+        self.builtin = Path(builtin_dir).resolve(strict=True) if builtin_dir else None
         self.root = Path(research_root or os.getenv("ADS_RESEARCH_ROOT") or BASE.parent).resolve()
         self.cache = Path(cache_dir or os.getenv("ADS_CACHE_DIR") or BASE / ".local/apollo").resolve()
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -67,7 +68,19 @@ class ApolloStore:
     def _file(self, scene_id):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", scene_id):
             raise ValueError("无效场景编号")
-        return self.cache / (scene_id + ".sqlite")
+        name = scene_id + ".sqlite"
+        if self.builtin and (self.builtin / name).is_file():
+            return self.builtin / name
+        return self.cache / name
+
+    def _require_writable(self, scene_id):
+        file = self._file(scene_id)
+        if file.parent != self.cache:
+            raise ValueError("已安装的内置案例为只读。")
+        return file
+
+    def portable_map(self, scene_id):
+        return self._file(scene_id).parent / "maps" / f"{scene_id}.json"
 
     @contextlib.contextmanager
     def _connection(self, scene_id):
@@ -99,18 +112,21 @@ class ApolloStore:
         info = self.metadata(scene_id)
         # Historical model output is fetched only for the scene details view.
         if info["record_revision"] == "hint-canonical-v3":
-            from server.history import historical
-            rows = historical(self.root, scene_id)
+            from server.history import historical, projected_history
+            rows = (projected_history(self.root / "frozen-history.json", scene_id, info["record_sha256"])
+                    if self.builtin else historical(self.root, scene_id))
             if rows:
                 info["historical"] = rows[0]
         return info
 
     def list_scenes(self):
-        return [self.metadata(p.stem) for p in sorted(self.cache.glob("*.sqlite"))]
+        directories = [self.cache, self.builtin] if self.builtin else [self.cache]
+        ids = {file.stem for directory in directories for file in directory.glob("*.sqlite")}
+        return [self.metadata(scene_id) for scene_id in sorted(ids)]
 
     def build(self, record, scene_id, progress=None, cancel=None):
         """Progress receives fractions; cancellation raises InterruptedError before publication."""
-        file = self._file(scene_id)
+        file = self._require_writable(scene_id)
         record = Path(record).resolve(strict=True)
         if not record.is_file():
             raise ValueError("输入必须为普通文件")
@@ -273,11 +289,10 @@ class ApolloStore:
         return stl
 
     def has_portable_map(self, scene_id: str) -> bool:
-        return (self.cache / "maps" / f"{scene_id}.json").is_file()
+        return self.portable_map(scene_id).is_file()
 
     def _config_file(self, scene_id: str) -> Path:
-        self._file(scene_id)
-        return self.cache / f"{scene_id}.config.json"
+        return self._file(scene_id).parent / f"{scene_id}.config.json"
 
     def get_scene_geometry(self, scene_id: str, system_settings: dict | None = None) -> dict | None:
         cfg_file = self._config_file(scene_id)
@@ -313,6 +328,7 @@ class ApolloStore:
     def save_scene_geometry(
         self, scene_id: str, length: float | None, width: float | None, rear_axle_offset: float | None = 0.0
     ) -> dict | None:
+        self._require_writable(scene_id)
         self.metadata(scene_id)
         cfg_file = self._config_file(scene_id)
         cfg = load_json(cfg_file) if cfg_file.is_file() else {}
@@ -341,6 +357,7 @@ class ApolloStore:
     def save_scene_map(self, scene_id: str, raw_map: dict, map_name: str = "custom_hd_map") -> dict:
         from apollo_environment import extract_local_map
 
+        self._require_writable(scene_id)
         if not isinstance(raw_map, dict) or not raw_map.get("lane"):
             raise ValueError("高精地图 JSON 须包含有效的 lane 车道数组。")
         env = self.environment(scene_id)

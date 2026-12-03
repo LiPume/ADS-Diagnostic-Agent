@@ -4,7 +4,7 @@ import type { RefObject } from "react";
 export const API = (
   import.meta.env.VITE_API_URL ??
   import.meta.env.VITE_API_BASE_URL ??
-  "http://127.0.0.1:8080"
+  (window.location.origin + import.meta.env.BASE_URL.replace(/\/$/, ""))
 ).replace(/\/$/, "");
 export const API_BASE = API;
 export const WS_BASE = `${API.replace(/^http/i, "ws")}/ws`;
@@ -85,6 +85,7 @@ export type SystemSettings = {
 };
 
 export type ModelConfigSnapshot = {
+  uploads_enabled?: boolean;
   status: "unconfigured" | "configured" | "connected" | "failed";
   status_label: string;
   model_enabled: boolean;
