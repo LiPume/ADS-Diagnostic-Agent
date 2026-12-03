@@ -25,24 +25,24 @@ Motional 官网完整条款由浏览器渲染，页面列示最近更新为 2021
 
 FL4ADS 的 DOI 登记为 Anonymous，档案级许可为 CC BY 4.0。本地下载校验记录中的 HINT.zip 长度为 8,689,239,451 字节，发布者 MD5 与当时验收 MD5 相符。冻结输入清单逐一映射 Record、地图与历史结果。作者框架 README 另有 MIT 声明。Apollo 的 Apache-2.0 适用于相应的 Apollo 代码，不能据此认定任何外部地图都获许可。[FL4ADS](https://doi.org/10.5281/zenodo.19235927) · [DataCite](https://api.datacite.org/dois/10.5281/zenodo.19235927) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Apollo 9.0 LICENSE](https://github.com/ApolloAuto/apollo/blob/v9.0.0/LICENSE)
 
-下表依据本机实际冻结清单和解码后的地图头，而非案例名称。对于 Town01 和 Town04，CARLA 0.9.14 明示 CARLA 特有资产使用 CC-BY。五个案例可署名安装其对应道路几何及 FL4ADS 记录。对其他七个，FL4ADS 作者记录可按档案许可使用，整例安装还缺少特定地图的来源确认。地图头 vendor 字段可由制图工具生成，其值本身不能证明地图权利人。[CARLA 0.9.14 资产许可说明](https://github.com/carla-simulator/carla/blob/0.9.14/README.md#licenses)
+下表依据本机实际冻结清单和解码后的地图头，而非案例名称。对于 Town01 和 Town04，CARLA 0.9.14 明示 CARLA 特有资产使用 CC-BY。五个案例可署名安装其对应道路几何及 FL4ADS 记录。对其他七个，FL4ADS 作者记录可按档案许可使用，独立核查仍缺少特定地图的原始授权出处；项目负责人后续确认的限定用途列于下表。地图头 vendor 字段可由制图工具生成，其值本身不能证明地图权利人。[CARLA 0.9.14 资产许可说明](https://github.com/carla-simulator/carla/blob/0.9.14/README.md#licenses)
 
 | 案例 | 冻结地图 | 地图头 vendor | 完整案例状态 |
 |---|---|---|---|
-| scene01 | lanechange | ADSV | 待确认该地图覆盖范围 |
+| scene01 | lanechange | ADSV | 负责人确认限导师展示与录屏，原地图许可待核 |
 | scene02 | lanechange | ADSV | 同 scene01 |
 | scene03 | lanechange | ADSV | 同 scene01 |
-| scene04 | merging | MathWorks | 待确认地图自制或可展示的依据 |
-| scene05 | crossing_yield | ADSV | 待确认该地图覆盖范围 |
-| scene06 | traffic_light | ADSV | 待确认该地图覆盖范围 |
+| scene04 | merging | MathWorks | 负责人确认限导师展示与录屏，原地图许可待核 |
+| scene05 | crossing_yield | ADSV | 负责人确认限导师展示与录屏，原地图许可待核 |
+| scene06 | traffic_light | ADSV | 负责人确认限导师展示与录屏，原地图许可待核 |
 | scene07 | carla_town01 | VectorZero | 可按 FL4ADS / CARLA 许可安装 |
-| scene08 | crossing_stop | ADSV | 待确认该地图覆盖范围 |
+| scene08 | crossing_stop | ADSV | 负责人确认限导师展示与录屏，原地图许可待核 |
 | scene09 | carla_town04 | VectorZero | 可按 FL4ADS / CARLA 许可安装 |
 | scene10 | carla_town04 | VectorZero | 可按 FL4ADS / CARLA 许可安装 |
 | scene11 | carla_town04 | VectorZero | 可按 FL4ADS / CARLA 许可安装 |
 | scene12 | carla_town04 | VectorZero | 可按 FL4ADS / CARLA 许可安装 |
 
-七个待核案例可共用一份涵盖五张地图的既有许可、作者书面说明或发布出处，说明转换几何可供限人远程浏览与录屏。取得后再纳入完整清单。已确认案例保留 Anonymous / FL4ADS、相应 CARLA 署名、来源及“从 Record 建索引、地图投影、窗口监测重算，历史规约另标”说明。
+以上七例后经项目负责人明确确认可供本次指定导师非商业操作和录屏，完整 12 个 Apollo 案例均可按该限定范围安装。若扩展为公开下载、公开源码随附数据或公开传播录屏，须另核相应权利；可共用一份涵盖五张地图的既有许可、作者书面说明或发布出处，说明转换几何可供限人远程浏览与录屏。已确认案例保留 Anonymous / FL4ADS、相应 CARLA 署名、来源及“从 Record 建索引、地图投影、窗口监测重算，历史规约另标”说明。
 
 ## 上游与软著材料
 
