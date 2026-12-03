@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
+from . import demo_session
+
 from fastapi import HTTPException
 from starlette.responses import JSONResponse
 
@@ -163,6 +165,10 @@ class PublicAPI:
             host = headers.get(b"host", b"").decode("latin1")
             if method == "GET" and path == "/health" and host == "127.0.0.1:18766":
                 await JSONResponse({"status": "ok"})(scope, receive, send)
+                return
+            if scope["type"] == "http" and path == "/_demo_session" and host == self.host:
+                response = await demo_session.session(scope, receive, self.origin)
+                await response(scope, receive, send)
                 return
             trusted = (host == self.host and headers.get(b"x-driveguard-user") == b"demo"
                        and (not origin or origin == self.origin))

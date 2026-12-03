@@ -1,5 +1,31 @@
 route {
-    import /etc/driveguard/caddy-auth
+    handle_path /intro/* {
+        root * /srv/driveguard/current/entry
+        header Cache-Control "public, max-age=3600"
+        header X-Content-Type-Options nosniff
+        encode zstd gzip
+        file_server
+    }
+    handle /session {
+        request_body {
+            max_size 1KB
+        }
+        rewrite * /_demo_session
+        reverse_proxy 127.0.0.1:18766 {
+            header_up -Authorization
+            header_up -X-DriveGuard-User
+            header_up X-DriveGuard-Peer {remote_host}
+        }
+    }
+    @basic header Authorization Basic*
+    route @basic {
+        import /etc/driveguard/caddy-auth
+    }
+    @cookie not header Authorization Basic*
+    forward_auth @cookie 127.0.0.1:18766 {
+        uri /_demo_session
+        header_up -Authorization
+    }
     header X-Content-Type-Options nosniff
     header Referrer-Policy same-origin
     header X-Frame-Options DENY
@@ -22,7 +48,7 @@ route {
     handle @api {
         reverse_proxy 127.0.0.1:18766 {
             header_up -Authorization
-            header_up X-DriveGuard-User {http.auth.user.id}
+            header_up X-DriveGuard-User demo
         }
     }
     @case path_regexp ^/(scenes\.json|((scenes/[a-z0-9-]+/)?(sample\.mp4|(telemetry|perception|dataset-meta)\.json))|scenes/[a-z0-9-]+/lidar/(index\.json|frames/[0-9]+\.bin))$

@@ -52,6 +52,6 @@ trap rollback_edge ERR
 systemctl reload caddy
 curl -fsS --retry 2 --max-time 8 "$stock/api/v1/health" >/dev/null
 test "$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "$stock/driveguard/app")" = 401
-curl -fsS --max-time 8 "$stock/driveguard/" | grep -q "进入工作台"
+curl -fsS --max-time 8 "$stock/driveguard/" | grep -q 'id="root"'
 trap - ERR
 echo "Caddy backup: $backup/Caddyfile"

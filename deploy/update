@@ -30,10 +30,25 @@ else
     (cd "$front" && npm ci --no-audit --no-fund)
 fi
 (cd "$front" && env -i PATH="$PATH" HOME="$HOME" VITE_DRIVEGUARD_DEMO=1 npm run build -- --base /driveguard/)
-unlink "$stage/.local/frontend/dist/scenes.json"
+# Only the original introduction assets are public in this independent entry bundle.
+video=${DG_SHOWCASE_VIDEO:-"$repo/../product-v1/.local/frontend/public/sample.mp4"}
+[[ -r $video ]] || { echo "Set DG_SHOWCASE_VIDEO to the original homepage sample.mp4" >&2; exit 1; }
+[[ $(shasum -a 256 "$video" | cut -d' ' -f1) == 3c1ca5b440d717d94fb6cb9a6ec849c759baa7c62b2f85ccfb9634c181464cdd ]] ||
+    { echo "Unexpected homepage video" >&2; exit 1; }
+for asset in "$front/public/"*; do unlink "$front/dist/$(basename "$asset")"; done
 pkg="$stage/package"
 mkdir -p "$pkg/upstream" "$pkg/entry"
-cp "$stage/deploy/entry.html" "$pkg/entry/index.html"
+cp "$stage/deploy/showcase/"* "$front/src/"
+(cd "$front" && env -i PATH="$PATH" HOME="$HOME" VITE_DRIVEGUARD_DEMO=1 ./node_modules/.bin/tsc -b &&
+    env -i PATH="$PATH" HOME="$HOME" VITE_DRIVEGUARD_DEMO=1 ./node_modules/.bin/vite build --base /driveguard/intro/ --outDir "$pkg/entry")
+for asset in "$front/public/"*; do
+    case "$(basename "$asset")" in
+        driveguard-mark.png|closing-brand-art.png|closing-road-no-tree.webp|terrain-fallback.webp|favicon.svg) ;;
+        *) unlink "$pkg/entry/$(basename "$asset")";;
+    esac
+done
+cp "$video" "$pkg/entry/road.mp4"
+cp "$stage/deploy/Caddy.routes" "$pkg/Caddy.routes"
 cp "$stage/"*.py "$stage/requirements.lock" "$pkg/"
 cp -R "$stage/server" "$stage/.local/frontend/dist" "$pkg/"
 git -C "$stage/upstream" archive HEAD backend harness/src | tar -xf - -C "$pkg/upstream"

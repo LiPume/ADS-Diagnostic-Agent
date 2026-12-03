@@ -17,17 +17,38 @@ const local = origin === 'https://127.0.0.1:18443';
     if (!local) {
       const landing = await guest.newPage();
       await landing.goto(base+'/');
-      assert.ok(await landing.getByRole('link',{name:'进入工作台'}).isVisible());
+      await landing.getByRole('button',{name:'进入工作台',exact:true}).waitFor();
+      assert.equal(await landing.locator('dialog[open]').count(), 0);
     }
     await guest.close();
     for (const [width, height] of [[1440,900], [1920,1080]]) {
       const context = await browser.newContext({viewport:{width,height}, ignoreHTTPSErrors:local,
-        httpCredentials:{username:'demo',password,origin}, locale:'zh-CN'});
+        locale:'zh-CN'});
       const page = await context.newPage();
       const errors = [];
       const crossOrigin = new Set();
       page.on('pageerror', e => errors.push(e.message));
       page.on('request', r => {if (/^https?:/.test(r.url()) && new URL(r.url()).origin !== origin) crossOrigin.add(new URL(r.url()).origin);});
+      await page.goto(base+'/');
+      const hero = page.locator('.hero-video');
+      await page.waitForFunction(() => document.querySelector('.hero-video')?.videoWidth > 0);
+      assert.equal(await hero.getAttribute('src'), '/driveguard/intro/road.mp4');
+      await page.getByRole('link',{name:'技术路线'}).click();
+      await page.waitForFunction(() => document.querySelector('.showcase').scrollTop > innerHeight);
+      await page.locator('.brand').click();
+      await page.waitForFunction(() => document.querySelector('.showcase').scrollTop < 50);
+      const enter = page.getByRole('button',{name:'进入工作台',exact:true});
+      await enter.click();
+      await page.getByLabel('访问密码').fill('incorrect-test');
+      await page.getByRole('button',{name:'进入',exact:true}).click();
+      await page.getByRole('alert').filter({hasText:'密码不正确'}).waitFor();
+      await page.getByLabel('访问密码').fill(password);
+      await page.getByRole('button',{name:'进入',exact:true}).click();
+      await page.waitForURL('**/driveguard/app?**');
+      const sessionCookie = (await context.cookies()).find(c=>c.name==='__Secure-driveguard_session');
+      assert.ok(sessionCookie?.httpOnly && sessionCookie.secure);
+      await page.reload();
+      assert.equal((await context.request.get(base+'/api/v1/scenes')).status(),200);
       await page.goto(base+'/app?cockpit=1&source=apollo&scene='+encodeURIComponent(scene));
       await page.getByRole('button',{name:'02 分析工作台',exact:true}).click();
       const slider = page.locator('.unified-timeline__slider:visible').first();

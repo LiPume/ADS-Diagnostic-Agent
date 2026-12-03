@@ -29,12 +29,16 @@ chmod 644 /srv/driveguard/cases/public/scenes.json
 # Secure out-of-band delivery: root can retrieve the one-time generated passphrase later.
 umask 077
 if [[ -n ${DG_AUTH_HASH_FILE:-} ]]; then
+    session_hash=$(cat "${DG_SESSION_HASH_FILE:?provide matching workbench password digest}")
     hash=$(cat "$DG_AUTH_HASH_FILE")
     [[ $hash =~ ^\$2[aby]\$[0-9]{2}\$[./a-zA-Z0-9]{53}$ ]]
 else
     openssl rand -hex 18 >/etc/driveguard/demo-password
+    session_hash=$("$DG_PYTHON_ROOT/bin/python3.12" "$here/../server/demo_session.py" </etc/driveguard/demo-password)
     hash=$(caddy hash-password </etc/driveguard/demo-password)
 fi
+[[ $session_hash =~ ^[0-9a-f]{32}\.[0-9a-f]{64}$ ]]
+printf 'ADS_DEMO_PASSWORD_HASH=%s\n' "$session_hash" >>/etc/driveguard/server.env
 printf 'basic_auth {\n demo %s\n}\n' "$hash" >/etc/driveguard/caddy-auth
 chgrp caddy /etc/driveguard/caddy-auth
 chmod 640 /etc/driveguard/caddy-auth
