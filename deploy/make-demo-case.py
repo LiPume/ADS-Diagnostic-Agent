@@ -46,9 +46,10 @@ def sample_type():
     return message_factory.GetMessageClass(desc.message_types_by_name["Sample"])
 
 
-def main(output):
+def main(output, *, offset_forecast=False):
     output.mkdir(parents=True, exist_ok=True)
-    path = output / "自制合成演示-直道跟车.record"
+    scene_id = "demo-offset" if offset_forecast else SCENE
+    path = output / ("自制合成演示-预测横向偏移.record" if offset_forecast else "自制合成演示-直道跟车.record")
     if path.exists():
         raise SystemExit("Choose a fresh output directory")
     Sample = sample_type()
@@ -75,11 +76,15 @@ def main(output):
             mode = forecast.trajectory.add(probability=1)
             plan = rows["planning"]
             plan.debug.planning_data.prediction_header.CopyFrom(rows["prediction"].header)
-            for j in range(11):
+            for j in range(21 if offset_forecast else 11):
                 dt = j / 5
                 for series, x in [(plan.trajectory_point, 4*t), (mode.trajectory_point, obj.position.x)]:
                     point = series.add(relative_time=dt, v=4, a=0)
                     point.path_point.x, point.path_point.y, point.path_point.theta = x + dt*4, 0, 0
+            if offset_forecast and 1 <= t <= 16:
+                # The observed target stays in its lane; only its reported forecast drifts.
+                for point in mode.trajectory_point:
+                    point.path_point.y = 4 * point.relative_time
             control = rows["control"]
             control.debug.input_debug.trajectory_header.CopyFrom(plan.header)
             control.debug.simple_lon_debug.speed_reference = control.debug.simple_lon_debug.current_speed = 4
@@ -87,10 +92,15 @@ def main(output):
             for offset, (kind, msg) in enumerate(rows.items()):
                 record.write(TOPICS[kind], msg, ns + offset*1_000_000)
     store = ApolloStore(cache_dir=output / "apollo", research_root=output)
-    scene = store.build(path, SCENE)
+    scene = store.build(path, scene_id)
     assert len(scene["indexed_topics"]) == 6 and scene["duration_s"] >= 20
-    print(SCENE, scene["duration_s"], sum(scene["indexed_topics"].values()), scene["record_sha256"])
+    print(scene_id, scene["duration_s"], sum(scene["indexed_topics"].values()), scene["record_sha256"])
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--offset-forecast", action="store_true")
+    args = parser.parse_args()
+    main(args.output.resolve(), offset_forecast=args.offset_forecast)
