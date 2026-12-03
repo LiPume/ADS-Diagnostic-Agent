@@ -85,7 +85,9 @@ def test_recovery_horizon_endpoints_and_record_relative_startup(speed, end, expe
 
 def test_internal_gap_does_not_establish_continuous_stop():
     rows = [row for row in poses(10.1, 0, start=5) if not 6 < row[1] < 8]
-    assert monitor(rows, 5, 10.1)[0]["NO_STUCK"]["verdict"] == "UNKNOWN"
+    rules, result = monitor(rows, 5, 10.1)
+    assert rules["NO_STUCK"]["verdict"] == "UNKNOWN"
+    assert result["sample_span"] == {"start_s": 5., "end_s": 10.1, "gap_count": 1}
 
 
 def test_distinct_violations_return_real_indexed_anchors():
@@ -204,3 +206,20 @@ def test_lane_change_observed_drift_vs_safe_clearance():
         return monitor(rows, 0, 2)[0]["SAFE_LANE_CHANGE"]
     assert check(4.4)["verdict"] == "FAIL"
     assert check(5.1)["verdict"] == "PASS"
+
+
+def test_leading_pose_gap_reports_partial_observation_without_claiming_full_pass():
+    rows = poses(2, start=1) + [("objects", 1.1, {"items": []}), ("objects", 1.6, {"items": []})]
+    rules, _ = monitor(rows, 0, 2)
+    rule = rules["NO_COLLISION"]
+    assert rule["verdict"] == "UNKNOWN"
+    assert rule["coverage"] == {"total_frames": 11, "decidable_frames": 10, "window_covered": False}
+    assert "定位从 1.00 秒才开始" in rule["reason"] and "1 帧无法算出" in rule["reason"]
+    assert monitor(rows, 1.1, 2)[0]["NO_COLLISION"]["verdict"] == "PASS"
+
+
+def test_red_interval_coverage_includes_both_endpoints_of_first_sweep():
+    rows = [("ego", t, {"x": 0, "y": 0, "heading": 0, "speed_mps": 0}) for t in (.2, .4, .6)]
+    rows.append(("traffic_light", 0., {"lights": [{"id": "A", "color": "RED"}]}))
+    rule = monitor(rows, 0., .6, SIGNALS)[0]["RED_LIGHT_COMPLIANCE"]
+    assert rule["verdict"] == "PASS" and rule["coverage"]["total_frames"] == 2

@@ -519,6 +519,7 @@ export type Scene = {
 export type Evidence = Event & { id: string; skill?: string };
 
 export type StlRuleResult = {
+  coverage?: { total_frames: number; decidable_frames: number; window_covered: boolean };
   name: string;
   title: string;
   formula: string;
@@ -541,7 +542,28 @@ export function stlVerdict(rule: Pick<StlRuleResult, "verdict" | "applicable" | 
   return "UNKNOWN";
 }
 
+export function stlReportStatus(rule: Pick<StlRuleResult, "verdict" | "applicable" | "violated" | "coverage">) {
+  const verdict = stlVerdict(rule);
+  if (verdict !== "UNKNOWN") return verdict;
+  const c = rule.coverage;
+  if (!c || !c.decidable_frames) return "UNKNOWN";
+  // All recorded samples decided and no FAIL witness. The requested window can still be UNKNOWN.
+  return c.decidable_frames === c.total_frames ? "SAMPLE_PASS" : "PARTIAL";
+}
+
+export function stlReportDetail(rule: StlRuleResult) {
+  const status = stlReportStatus(rule);
+  if (status === "NOT_APPLICABLE") return rule.reason ?? "缺少规约所需条件";
+  if (status === "PARTIAL" && rule.coverage) {
+    const unit = rule.name === "RED_LIGHT_COMPLIANCE" ? "段" : "帧";
+    return `${rule.coverage.decidable_frames}/${rule.coverage.total_frames} ${unit}可判，已查部分无违规`;
+  }
+  if (status === "UNKNOWN") return rule.reason ?? "缺少判定依据";
+  return "—";
+}
+
 export type StlMonitorResult = {
+  sample_span?: { start_s: number; end_s: number; gap_count: number } | null;
   engine: string;
   applicable: boolean;
   reason?: string | null;
