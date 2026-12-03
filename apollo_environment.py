@@ -194,11 +194,18 @@ def extract_local_map(raw_map: dict, map_name: str, bounds: tuple[float, float, 
     }
 
 
-def scene_catalog_profile(meta: dict, catalog_entry: dict | None = None, fallback_id: str = "") -> dict:
+def scene_catalog_profile(
+    meta: dict,
+    catalog_entry: dict | None = None,
+    fallback_id: str = "",
+    portable_map_exists: bool = False,
+) -> dict:
     sid = str(meta.get("id") or fallback_id)
     is_import = meta.get("record_revision") == "user_import" or sid.startswith("import-")
     category = "user_import" if is_import else "sim_fault"
     map_name = (catalog_entry or {}).get("canonical_map_name")
+    if not map_name and portable_map_exists:
+        map_name = "custom_hd_map"
     targets = meta.get("targets") or []
     duration = meta.get("duration_s") or 0.0
     first_ego = meta.get("first_ego_s")
@@ -206,22 +213,20 @@ def scene_catalog_profile(meta: dict, catalog_entry: dict | None = None, fallbac
         display_name, description = SCENE_PROFILES[sid]
     elif is_import:
         stem = Path(meta.get("filename") or sid).stem
-        display_name = f"导入日志 · {stem}"
-        description = f"用户本地导入的 Apollo Record（时长 {duration:.1f}s，{len(targets)} 个感知目标），按实际记录话题驱动三维重建。"
+        display_name = stem
+        description = f"用户导入日志 · {duration:.1f}s · {len(targets)} 个目标"
     else:
         display_name = meta.get("name") or sid
-        description = f"Apollo 运行记录（时长 {duration:.1f}s，{len(targets)} 个感知目标）。"
-    preview_t = (
-        15.01
-        if sid == "scene03"
-        else min(duration, max(first_ego or 0.0, duration * 0.45))
-    )
+        description = f"Apollo 日志 · {duration:.1f}s · {len(targets)} 个目标"
+    preview_t = min(duration, max(first_ego or 0.0, duration * 0.45))
     return {
         "display_name": display_name,
         "description": description,
         "category": category,
         "map_name": map_name,
-        "map_label": MAP_LABELS.get(map_name, "局部三维尺度网格") if map_name else "局部三维尺度网格",
+        "map_label": (
+            MAP_LABELS.get(map_name, "自定义高精地图") if map_name else "局部三维网格"
+        ),
         "has_map": bool(map_name),
         "target_count": len(targets),
         "preview_t_s": round(preview_t, 3),
@@ -350,7 +355,12 @@ def build_environment(store, scene_id: str) -> dict:
                     (store.cache / "maps").mkdir(parents=True, exist_ok=True)
                     portable_map.write_text(json.dumps(map_data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
-        profile = scene_catalog_profile(info, store.catalog().get(scene_id))
+        profile = scene_catalog_profile(
+            info,
+            store.catalog().get(scene_id),
+            scene_id,
+            portable_map_exists=portable_map.is_file(),
+        )
         result = {
             "scene_id": scene_id,
             "profile": profile,

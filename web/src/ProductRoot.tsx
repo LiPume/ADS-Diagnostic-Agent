@@ -13,6 +13,7 @@ import {
   History as HistoryIcon,
   Upload,
   ScanEye,
+  Compass,
 } from "lucide-react";
 import {
   clearMapCanvasBitmap,
@@ -73,10 +74,11 @@ import {
   ApolloModuleEvidencePanel,
   ApolloRawDetailsModal,
   ApolloReportExportButton,
-  ApolloReportProvenanceStrip,
+  ApolloReportSummaryStrip,
   type ApolloChartTab,
   type ApolloModuleTab,
 } from "./ApolloCockpitPanels";
+import { ModelSettingsModal, ModelStatusPill } from "./ModelSettingsModal";
 import { EvidenceChainGraph, type ModuleNodeId } from "./EvidenceChainGraph";
 import { ScenePreviewThumb } from "./Plots";
 import {
@@ -100,6 +102,7 @@ import {
   type Evidence,
   type Frame,
   type History,
+  type ModelConfigSnapshot,
   type N,
   type PinnedPrediction,
   type Report,
@@ -246,14 +249,32 @@ export default function ProductRoot() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleReturnSite, viewPhase]);
 
-  // --- Unified Scene Catalog (10 nuScenes + 12 Apollo + user imports) ---
+  // --- Unified Scene Catalog (nuScenes + built-in Apollo examples + user imports) ---
   const [catalogRevision, bumpCatalogRevision] = useState(0);
+  const [modelConfigRevision, bumpModelConfigRevision] = useState(0);
+  const [modelSnapshotOverride, setModelSnapshotOverride] =
+    useState<ModelConfigSnapshot | null>(null);
+  const [settingsModal, setSettingsModal] = useState<{
+    open: boolean;
+    tab: "model" | "usage" | "system";
+  }>({ open: false, tab: "model" });
+
   const [roadManifestScenes, setRoadManifestScenes] = useState<SceneManifestEntry[]>([
     LEGACY_ROAD_SCENE,
   ]);
   const [dataVersion, setDataVersion] = useState("manifest-v1");
   const apiCatalog = useResource<{ scenes: Scene[] }>("scenes", catalogRevision);
-  const settingsRes = useResource<{ model_enabled: boolean }>("settings");
+  const modelConfigRes = useResource<ModelConfigSnapshot>(
+    "model-config",
+    modelConfigRevision,
+  );
+  const modelSnapshot = modelSnapshotOverride ?? modelConfigRes?.value ?? null;
+
+  useEffect(() => {
+    if (modelConfigRes?.value) {
+      setModelSnapshotOverride(null);
+    }
+  }, [modelConfigRes?.value]);
 
   const [sceneFilter, setSceneFilter] = useState<SceneFilter>("all");
   const [selectedSceneId, setSelectedSceneId] = useState<string>(
@@ -302,11 +323,13 @@ export default function ProductRoot() {
         ...s,
         sourceKind: "nuscenes",
         category: "real_road",
+        durationS: info?.duration_s ?? null,
+        reportCount: info?.diagnosis_count ?? 0,
         subtitle: hasChineseDesc
           ? s.description
           : info?.duration_s
-            ? `nuScenes 真实道路采集 · ${info.duration_s.toFixed(1)}s · 前视相机 + LiDAR 点云 + 轨迹同步`
-            : "nuScenes 真实道路多模态风险回放 · 前视相机 + 点云同步",
+            ? `真实道路采集 · ${info.duration_s.toFixed(1)}s`
+            : "真实道路前视与点云同步",
       };
     });
     const apolloEntries: SceneManifestEntry[] = apiScenes
@@ -316,16 +339,21 @@ export default function ProductRoot() {
         label: s.display_name || s.name,
         apolloLabel: s.display_name || s.name,
         description: s.description,
+        durationS: s.duration_s ?? null,
+        reportCount: s.diagnosis_count ?? 0,
         subtitle:
           s.description ||
-          `Apollo Record · ${fmt(s.duration_s, 1)}s · ${s.map_label ?? "局部三维重建"}`,
+          `${fmt(s.duration_s, 1)}s · ${s.map_label ?? "局部三维重建"}`,
         videoFile: "",
         telemetryFile: "",
         perceptionFile: "",
         sourceKind: "apollo",
         category: s.category ?? (s.id.startsWith("import-") ? "user_import" : "sim_fault"),
       }));
-    return [...roadEntries, ...apolloEntries];
+    // Put user-imported logs right at the top when present so users find their own files immediately
+    const userImports = apolloEntries.filter((e) => e.category === "user_import");
+    const builtInApollo = apolloEntries.filter((e) => e.category !== "user_import");
+    return [...userImports, ...builtInApollo, ...roadEntries];
   }, [apiCatalog?.value?.scenes, roadManifestScenes]);
 
   const filteredScenes = useMemo(() => {
@@ -878,7 +906,20 @@ export default function ProductRoot() {
     open: boolean;
     kind: string;
   }>({ open: false, kind: "planning" });
-  const [useModelReview, setUseModelReview] = useState(false);
+  const [diagnosisMode, setDiagnosisMode] = useState<"offline" | "agent">("offline");
+  const userToggledModeRef = useRef(false);
+
+  // Auto-select agent mode once user has a connected profile (unless they explicitly toggled)
+  useEffect(() => {
+    if (!userToggledModeRef.current && modelSnapshot?.status === "connected") {
+      setDiagnosisMode("agent");
+    }
+  }, [modelSnapshot?.status]);
+
+  const handleDiagnosisModeChange = useCallback((m: "offline" | "agent") => {
+    userToggledModeRef.current = true;
+    setDiagnosisMode(m);
+  }, []);
 
   const apolloDiagJob = useJob<Report>();
   const [adaptedApolloReport, setAdaptedApolloReport] =
@@ -950,36 +991,83 @@ export default function ProductRoot() {
     isApollo,
   ]);
 
-  // Throttle /frame HTTP requests to ~8Hz while playing, and immediate on pause/seek
+  // Keep a live ref to apolloTime so playback throttling NEVER cancels its own timer every 16ms!
+  const apolloTimeRef = useRef(apolloTime);
+  apolloTimeRef.current = apolloTime;
+
   useEffect(() => {
     if (!isApollo) return;
     if (!apolloPlaying) {
-      setApolloQueryTime(Number(apolloTime.toFixed(9)));
+      setApolloQueryTime(Number(apolloTimeRef.current.toFixed(9)));
       return;
     }
-    const timer = window.setTimeout(() => {
-      setApolloQueryTime(Number(apolloTime.toFixed(3)));
-    }, 115);
-    return () => window.clearTimeout(timer);
-  }, [apolloPlaying, apolloTime, isApollo]);
+    // Immediate sync on play start, then true periodic ~7Hz throttle (never reset by 60fps rAF ticks!)
+    setApolloQueryTime(Number(apolloTimeRef.current.toFixed(3)));
+    const interval = window.setInterval(() => {
+      setApolloQueryTime(Number(apolloTimeRef.current.toFixed(3)));
+    }, 140);
+    return () => window.clearInterval(interval);
+  }, [apolloPlaying, isApollo, selectedEntry.id]);
 
-  const apolloFrameRes = useResource<Frame>(
-    isApollo && apolloDuration > 0
-      ? `${scenePath(selectedEntry.id)}/frame?t_s=${Math.min(apolloDuration, Math.max(0, apolloQueryTime))}`
-      : null,
-  );
-  const lastApolloFrameRef = useRef<{ sceneId: string; frame: Frame } | null>(null);
-  if (apolloFrameRes?.value) {
-    lastApolloFrameRef.current = {
-      sceneId: selectedEntry.id,
-      frame: apolloFrameRes.value,
+  // Sequential, deadlock-free live /frame fetcher so playing frames ALWAYS arrive on first pass!
+  const [apolloFrameState, setApolloFrameState] = useState<{
+    sceneId: string;
+    frame?: Frame;
+    error?: string | null;
+  } | null>(null);
+  const activeApolloSceneRef = useRef("");
+  activeApolloSceneRef.current = isApollo ? selectedEntry.id : "";
+  const frameInFlightRef = useRef(false);
+  const pendingFrameReqRef = useRef<{ sceneId: string; url: string } | null>(null);
+
+  const pumpFrameFetch = useCallback(() => {
+    if (frameInFlightRef.current) return;
+    const next = pendingFrameReqRef.current;
+    if (!next || next.sceneId !== activeApolloSceneRef.current) {
+      pendingFrameReqRef.current = null;
+      return;
+    }
+    pendingFrameReqRef.current = null;
+    frameInFlightRef.current = true;
+    request<Frame>(next.url)
+      .then((frame) => {
+        if (next.sceneId === activeApolloSceneRef.current) {
+          setApolloFrameState({ sceneId: next.sceneId, frame, error: null });
+        }
+      })
+      .catch((err) => {
+        if (next.sceneId === activeApolloSceneRef.current) {
+          setApolloFrameState((prev) => ({
+            sceneId: next.sceneId,
+            frame: prev?.sceneId === next.sceneId ? prev.frame : undefined,
+            error: err instanceof Error ? err.message : String(err),
+          }));
+        }
+      })
+      .finally(() => {
+        frameInFlightRef.current = false;
+        if (pendingFrameReqRef.current) {
+          pumpFrameFetch();
+        }
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!isApollo || apolloDuration <= 0) return;
+    const sceneId = selectedEntry.id;
+    const clampedT = Math.min(apolloDuration, Math.max(0, apolloQueryTime));
+    pendingFrameReqRef.current = {
+      sceneId,
+      url: `${scenePath(sceneId)}/frame?t_s=${clampedT}`,
     };
-  }
+    pumpFrameFetch();
+  }, [apolloDuration, apolloQueryTime, isApollo, pumpFrameFetch, selectedEntry.id]);
+
   const apolloFrame =
-    apolloFrameRes?.value ??
-    (lastApolloFrameRef.current?.sceneId === selectedEntry.id
-      ? lastApolloFrameRef.current.frame
-      : undefined);
+    apolloFrameState?.sceneId === selectedEntry.id ? apolloFrameState.frame : undefined;
+  const apolloFrameError =
+    apolloFrameState?.sceneId === selectedEntry.id ? apolloFrameState.error ?? null : null;
+  const apolloFrameLoading = isApollo && !apolloFrame;
 
   const analysisQuery = useMemo(() => {
     if (
@@ -1065,34 +1153,38 @@ export default function ProductRoot() {
     [pinnedPrediction],
   );
 
-  // Start Apollo Diagnosis Job
-  const startApolloDiagnosis = useCallback(() => {
-    if (!isApollo || apolloDuration <= 0) return;
-    setAdaptedApolloReport(null);
-    void apolloDiagJob.start(scenePath(selectedEntry.id) + "/diagnoses", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        start_s: windowBounds[0],
-        end_s: Math.min(apolloDuration, windowBounds[1]),
-        target_id: selectedTargetId,
-        mode:
-          useModelReview && settingsRes?.value?.model_enabled ? "model" : "offline",
-      }),
-    });
-  }, [
-    apolloDiagJob,
-    apolloDuration,
-    isApollo,
-    selectedEntry.id,
-    selectedTargetId,
-    settingsRes?.value?.model_enabled,
-    useModelReview,
-    windowBounds,
-  ]);
+  // Start Apollo Diagnosis Job (offline HINT skills+STL or real LLM Agent)
+  const startApolloDiagnosis = useCallback(
+    (overrideMode?: "offline" | "agent") => {
+      if (!isApollo || apolloDuration <= 0) return;
+      const mode = overrideMode ?? diagnosisMode;
+      setAdaptedApolloReport(null);
+      void apolloDiagJob.start(scenePath(selectedEntry.id) + "/diagnoses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          start_s: windowBounds[0],
+          end_s: Math.min(apolloDuration, windowBounds[1]),
+          target_id: selectedTargetId,
+          mode,
+        }),
+      });
+    },
+    [
+      apolloDiagJob,
+      apolloDuration,
+      diagnosisMode,
+      isApollo,
+      selectedEntry.id,
+      selectedTargetId,
+      windowBounds,
+    ],
+  );
 
   // Adapt completed Apollo Report -> ReportV2 so ReportScreen mounts & scrolls to 04!
+  // Also refresh model usage ledger and scene diagnosis counters after completion or failure.
   const seenApolloReportIdRef = useRef("");
+  const seenFailedJobIdRef = useRef("");
   useEffect(() => {
     const rep = apolloDiagJob.job?.report;
     if (
@@ -1102,12 +1194,21 @@ export default function ProductRoot() {
     ) {
       seenApolloReportIdRef.current = rep.id;
       bumpArchiveRevision((v) => v + 1);
+      bumpModelConfigRevision((v) => v + 1);
+      bumpCatalogRevision((v) => v + 1);
       const adapted = adaptApolloReportToV2(
         rep,
         sceneDisplayName(selectedEntry),
         apolloHistoryRes?.value?.historical ?? [],
       );
       setAdaptedApolloReport(adapted);
+    } else if (
+      apolloDiagJob.job?.stage === "failed" &&
+      apolloDiagJob.job.jobId &&
+      seenFailedJobIdRef.current !== apolloDiagJob.job.jobId
+    ) {
+      seenFailedJobIdRef.current = apolloDiagJob.job.jobId;
+      bumpModelConfigRevision((v) => v + 1);
     }
   }, [
     apolloDiagJob.job,
@@ -1248,8 +1349,8 @@ export default function ProductRoot() {
             value: `${currentRoadPerception?.objects.length ?? 0}`,
           },
           {
-            label: "数据来源",
-            value: "nuScenes 前视 + 点云（油门/制动为位姿估算）",
+            label: "数据模态",
+            value: "前视视频 · LiDAR 点云",
           },
         ],
       };
@@ -1264,58 +1365,43 @@ export default function ProductRoot() {
     const steeringVal = ch?.steering ?? egoMotion?.steering ?? null;
     const evCount = apolloAnalysis?.events.length ?? apolloScene?.events?.length ?? 0;
     const speedMps = ego?.speed_mps ?? ch?.speed_mps ?? null;
-    const receiptAllMatched =
-      (apolloFrame?.receipts.length ?? 0) > 0 &&
-      apolloFrame!.receipts.every((r) => r.status === "matched");
 
     return {
       currentObjects:
         pose?.obstacles.length ?? apolloFrame?.objects.length ?? 0,
       highRiskObjects: evCount,
       mediumRiskObjects: apolloScene?.targets?.length ?? 0,
-      frameRiskLabel: evCount > 0 ? `${evCount} 项异常待查` : "模块采样正常",
+      frameRiskLabel: evCount > 0 ? `${evCount} 项异常` : "采样正常",
       errorMessage:
-        apolloSceneInfo?.error ?? apolloFrameRes?.error ?? apolloAnalysisRes?.error ?? null,
+        apolloSceneInfo?.error ?? apolloFrameError ?? apolloAnalysisRes?.error ?? null,
       details: [
         {
-          label: "定位速度",
+          label: "自车速度",
           value:
             speedMps != null
               ? `${speedMps.toFixed(2)} m/s (${(speedMps * 3.6).toFixed(1)} km/h)`
-              : "缺失",
+              : "—",
         },
         {
           label: "纵向加速度",
-          value: ego?.accel_mps2 != null ? `${ego.accel_mps2.toFixed(2)} m/s²` : "缺失",
+          value: ego?.accel_mps2 != null ? `${ego.accel_mps2.toFixed(2)} m/s²` : "—",
         },
         {
-          label: "底盘油门",
-          value: throttleVal != null ? `${throttleVal.toFixed(1)} %` : "缺失",
+          label: "油门 / 制动",
+          value: `${throttleVal != null ? throttleVal.toFixed(0) : "—"}% / ${brakeVal != null ? brakeVal.toFixed(0) : "—"}%`,
         },
         {
-          label: "底盘制动",
-          value: brakeVal != null ? `${brakeVal.toFixed(1)} %` : "缺失",
-        },
-        {
-          label: "底盘转向",
-          value: steeringVal != null ? `${steeringVal.toFixed(1)} %` : "缺失",
+          label: "转向指令",
+          value: steeringVal != null ? `${steeringVal.toFixed(1)} %` : "—",
         },
         {
           label: "焦点目标",
           value:
             selectedTargetId != null
-              ? `#${selectedTargetId}`
+              ? `目标 ${selectedTargetId}`
               : apolloAnalysis?.target_id != null
-                ? `自动 (#${apolloAnalysis.target_id})`
-                : "无目标",
-        },
-        {
-          label: "跨模块消费头",
-          value: receiptAllMatched
-            ? "Prediction → Planning → Control 已核实"
-            : apolloFrame
-              ? "部分缺输入头或未采样（详见消费链）"
-              : "等待读取回放帧",
+                ? `目标 ${apolloAnalysis.target_id}`
+                : "无",
         },
       ],
     };
@@ -1324,7 +1410,7 @@ export default function ProductRoot() {
     apolloAnalysisRes?.error,
     apolloEnv,
     apolloFrame,
-    apolloFrameRes?.error,
+    apolloFrameError,
     apolloScene,
     apolloSceneInfo?.error,
     apolloTime,
@@ -1349,18 +1435,18 @@ export default function ProductRoot() {
 
   const lidarSlot = isApollo ? (
     cockpitScreen === "diagnosis" ? (
-      <div className="cockpit-lidar-slot apollo-evidence-card">
+      <div className="cockpit-lidar-slot apollo-evidence-card" data-cockpit-wheel-trap="">
         <div className="panel-title apollo-panel-title">
-          <span>跨模块消费与传播证据链</span>
+          <span>模块数据传递链路</span>
           <button
             type="button"
             className="apollo-raw-trigger"
             onClick={() => setRawModalState({ open: true, kind: "consumed_planning" })}
           >
-            查看原始消息头
+            查看原始报文
           </button>
         </div>
-        <div className="apollo-module-body" data-cockpit-scroll-surface="">
+        <div className="apollo-module-body" data-lenis-prevent-wheel="">
           <EvidenceChainGraph
             frame={apolloFrame}
             pinnedPrediction={pinnedPrediction}
@@ -1395,6 +1481,7 @@ export default function ProductRoot() {
       <ApolloModuleEvidencePanel
         scene={apolloScene}
         frame={apolloFrame}
+        frameLoading={apolloFrameLoading}
         analysis={apolloAnalysis}
         selectedTargetId={selectedTargetId}
         onSelectTarget={handleSelectApolloTarget}
@@ -1410,6 +1497,14 @@ export default function ProductRoot() {
         onOpenRawModal={(k) =>
           setRawModalState({ open: true, kind: k ?? "planning" })
         }
+        onSceneAssetsUpdated={() => {
+          setEnvCache((prev) => {
+            const next = { ...prev };
+            delete next[selectedEntry.id];
+            return next;
+          });
+          bumpCatalogRevision((v) => v + 1);
+        }}
       />
     )
   ) : (
@@ -1567,11 +1662,13 @@ export default function ProductRoot() {
     <ApolloDiagnosisActionPanel
       windowBounds={windowBounds}
       selectedTargetId={selectedTargetId}
-      modelEnabled={Boolean(settingsRes?.value?.model_enabled)}
-      useModelReview={useModelReview}
-      onToggleModelReview={setUseModelReview}
+      diagnosisMode={diagnosisMode}
+      onDiagnosisModeChange={handleDiagnosisModeChange}
+      modelSnapshot={modelSnapshot}
+      onOpenModelSettings={(tab = "model") => setSettingsModal({ open: true, tab })}
       jobState={apolloDiagJob}
-      onStart={startApolloDiagnosis}
+      onStart={() => startApolloDiagnosis()}
+      onStartOffline={() => startApolloDiagnosis("offline")}
       onCancel={() => void apolloDiagJob.cancel()}
       hasCompletedReport={Boolean(adaptedApolloReport)}
       onOpenReport={() => requestCockpitScreen("report")}
@@ -1666,13 +1763,70 @@ export default function ProductRoot() {
 
   const entryRailToolbar = (
     <div className="scene-library-toolbar">
+      <div className="scene-library-cta-row">
+        <button
+          type="button"
+          className="scene-import-btn scene-import-btn--primary"
+          disabled={importJob.active}
+          onClick={() => fileInputRef.current?.click()}
+          data-testid="import-my-log-btn"
+        >
+          <Upload size={15} aria-hidden="true" />
+          {importJob.active
+            ? `解析中 (${importJob.job?.percent ?? 0}%)`
+            : "导入我的日志"}
+        </button>
+        <button
+          type="button"
+          className="scene-sample-btn"
+          onClick={() => {
+            const sample =
+              allUnifiedScenes.find((s) => s.id === "scene03") ??
+              allUnifiedScenes.find((s) => s.category === "sim_fault") ??
+              allUnifiedScenes[0];
+            if (sample) {
+              setSceneFilter("sim_fault");
+              handleUnifiedSceneSelect(sample.id);
+              requestCockpitScreen("live");
+            }
+          }}
+        >
+          <Compass size={15} aria-hidden="true" />
+          体验示例案例
+        </button>
+      </div>
+      <input
+        ref={fileInputRef}
+        hidden
+        type="file"
+        aria-label="导入 Apollo Record 文件"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            void importJob.start(
+              "imports?filename=" + encodeURIComponent(file.name),
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/octet-stream" },
+                body: file,
+              },
+            );
+          }
+          e.target.value = "";
+        }}
+      />
+      {(importJob.error || importJob.job?.error) && (
+        <span className="scene-import-err" role="alert">
+          {importJob.error || importJob.job?.error}
+        </span>
+      )}
       <div className="scene-library-filters" role="group" aria-label="场景来源筛选">
         {(
           [
             ["all", `全部 (${counts.all})`],
+            ["user_import", `用户导入 (${counts.imp})`],
+            ["sim_fault", `仿真示例 (${counts.sim})`],
             ["real_road", `真实道路 (${counts.road})`],
-            ["sim_fault", `仿真故障 (${counts.sim})`],
-            ["user_import", `导入日志 (${counts.imp})`],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -1686,55 +1840,17 @@ export default function ProductRoot() {
           </button>
         ))}
       </div>
-      <div className="scene-library-import">
-        <button
-          type="button"
-          className="scene-import-btn"
-          disabled={importJob.active}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <Upload size={12} aria-hidden="true" />
-          {importJob.active
-            ? `正在索引 Record (${importJob.job?.percent ?? 0}%)`
-            : "导入 Apollo Record"}
-        </button>
-        <input
-          ref={fileInputRef}
-          hidden
-          type="file"
-          aria-label="导入 Apollo Record 文件"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) {
-              void importJob.start(
-                "imports?filename=" + encodeURIComponent(file.name),
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/octet-stream" },
-                  body: file,
-                },
-              );
-            }
-            e.target.value = "";
-          }}
-        />
-        {(importJob.error || importJob.job?.error) && (
-          <span className="scene-import-err" role="alert">
-            {importJob.error || importJob.job?.error}
-          </span>
-        )}
-      </div>
     </div>
   );
 
-  // CockpitNav stage switcher pills (`01 场景入口 · 02 实时解析 · 03 全域诊断 · 04 诊断报告`)
+  // CockpitNav stage switcher pills (`01 场景管理 · 02 分析工作台 · 03 智能体诊断 · 04 诊断报告`)
   const navCenter = (
-    <div className="cockpit-stage-pills" role="navigation" aria-label="驾驶舱阶段切换">
+    <div className="cockpit-stage-pills" role="navigation" aria-label="工作台页面切换">
       {(
         [
-          ["entry", "01 场景入口", true],
-          ["live", "02 实时解析", true],
-          ["diagnosis", "03 全域诊断", true],
+          ["entry", "01 场景管理", true],
+          ["live", "02 分析工作台", true],
+          ["diagnosis", "03 智能体诊断", true],
           ["report", "04 诊断报告", Boolean(activeReportV2)],
         ] as const
       ).map(([id, text, enabled]) => (
@@ -1753,18 +1869,24 @@ export default function ProductRoot() {
   );
 
   const navExtraActions = (
-    <UnifiedReportArchive
-      sceneId={selectedEntry.id}
-      sceneSource={isApollo ? "apollo" : "nuscenes"}
-      sceneDisplayName={sceneDisplayName(selectedEntry)}
-      revision={reportArchiveRevision}
-      onOpenRoadReport={(rep) => setArchivedRoadReport(rep)}
-      onOpenApolloReport={(rep, hist) =>
-        setAdaptedApolloReport(
-          adaptApolloReportToV2(rep, sceneDisplayName(selectedEntry), hist),
-        )
-      }
-    />
+    <>
+      <ModelStatusPill
+        snapshot={modelSnapshot}
+        onClick={() => setSettingsModal({ open: true, tab: "model" })}
+      />
+      <UnifiedReportArchive
+        sceneId={selectedEntry.id}
+        sceneSource={isApollo ? "apollo" : "nuscenes"}
+        sceneDisplayName={sceneDisplayName(selectedEntry)}
+        revision={reportArchiveRevision}
+        onOpenRoadReport={(rep) => setArchivedRoadReport(rep)}
+        onOpenApolloReport={(rep, hist) =>
+          setAdaptedApolloReport(
+            adaptApolloReportToV2(rep, sceneDisplayName(selectedEntry), hist),
+          )
+        }
+      />
+    </>
   );
 
   const visibleCameraObjects = useMemo(() => {
@@ -1800,6 +1922,7 @@ export default function ProductRoot() {
           showcaseRootRef.current = root;
         }}
         restoreScrollTop={viewPhase === "exiting" ? showcaseScrollTopRef.current : null}
+        ctaLabel="进入工作台"
       />
     );
 
@@ -1873,47 +1996,74 @@ export default function ProductRoot() {
           onContact={() => handleReturnSite("contact")}
           navCenter={navCenter}
           navExtraActions={navExtraActions}
+          entryHeading={{
+            index: "01 / 场景管理",
+            line1: "导入自动驾驶日志，",
+            line2: "一键开启故障诊断",
+          }}
+          liveHeading={{
+            index: "02 / 分析工作台",
+            line1: "三维场景与模块数据，",
+            line2: "逐帧同步查看",
+          }}
+          diagnosisHeading={{
+            index: "03 / 智能体诊断",
+            line1: "规约监测与工具推理，",
+            line2: "定位跨模块根因",
+          }}
           entryCaptionSubtitle={selectedEntry.subtitle}
           entryRailToolbar={entryRailToolbar}
           renderSceneBadge={(scene) => (
             <span className="scene-rail__item-sub">
-              <em
-                className={`scene-cat-tag scene-cat-tag--${scene.category ?? "real_road"}`}
-              >
-                {scene.category === "sim_fault"
-                  ? "仿真故障"
-                  : scene.category === "user_import"
-                    ? "导入日志"
-                    : "真实道路"}
-              </em>
+              <span className="scene-rail__item-tags">
+                <em
+                  className={`scene-cat-tag scene-cat-tag--${scene.category ?? "real_road"}`}
+                >
+                  {scene.category === "sim_fault"
+                    ? "仿真示例"
+                    : scene.category === "user_import"
+                      ? "用户导入"
+                      : "真实道路"}
+                </em>
+                {scene.durationS != null && (
+                  <small className="scene-rail__item-meta">
+                    {scene.durationS.toFixed(1)}s
+                  </small>
+                )}
+                <small
+                  className={`scene-rail__item-status ${(scene.reportCount ?? 0) > 0 ? "is-done" : ""}`}
+                >
+                  {(scene.reportCount ?? 0) > 0
+                    ? `已诊${scene.reportCount}次`
+                    : "未诊断"}
+                </small>
+              </span>
               {scene.sourceKind === "apollo" && envCache[scene.id] ? (
                 <ScenePreviewThumb env={envCache[scene.id]} />
-              ) : (
-                <small className="scene-rail__item-desc">
-                  {scene.sourceKind === "apollo" ? "三维日志重建" : "前视视频 · 点云"}
-                </small>
-              )}
+              ) : null}
             </span>
           )}
           liveStageLabel={
             capabilities.has3DReconstruction
               ? {
-                  title: "Apollo 三维场景动态重建",
-                  badge: capabilities.hasHdMap
-                    ? "真实高精地图 · 多模态轨迹解释"
-                    : "局部三维尺度网格 · 真实位姿驱动",
+                  title: "三维场景重建",
+                  badge: !apolloEnv
+                    ? "正在加载道路数据…"
+                    : capabilities.hasHdMap
+                      ? "高精地图已载入"
+                      : "局部三维视图",
                 }
-              : { title: "带框前视回放", badge: "时间轴连续" }
+              : { title: "前视视频回放", badge: roadSceneLoading ? "正在加载视频数据…" : "同步追踪" }
           }
           liveStageFooter={timelineNode}
           diagnosisStageLabel={
             capabilities.has3DReconstruction
               ? {
-                  title: "跨模块故障证据三维核验",
+                  title: "故障证据三维核验",
                   badge:
                     selectedTargetId != null
-                      ? `聚焦目标 #${selectedTargetId} · 窗口 ${windowBounds[0].toFixed(1)}–${windowBounds[1].toFixed(1)}s`
-                      : `分析窗口 ${windowBounds[0].toFixed(1)}–${windowBounds[1].toFixed(1)}s`,
+                      ? `目标 #${selectedTargetId} · ${windowBounds[0].toFixed(1)}–${windowBounds[1].toFixed(1)}s`
+                      : `窗口 ${windowBounds[0].toFixed(1)}–${windowBounds[1].toFixed(1)}s`,
                 }
               : { title: "风险证据回放", badge: "检测框开启" }
           }
@@ -1924,10 +2074,10 @@ export default function ProductRoot() {
                 <button
                   type="button"
                   onClick={() => requestCockpitScreen("live")}
-                  title="带着当前选中的证据时间与目标返回 02 实时解析深度查看"
+                  title="带着当前证据时间与目标返回分析工作台"
                 >
-                  <ScanEye size={13} aria-hidden="true" />
-                  回到场景解析 (02)
+                  <ScanEye size={14} aria-hidden="true" />
+                  返回分析工作台
                 </button>
                 <ApolloReportExportButton reportId={adaptedApolloReport.raw.id} />
               </>
@@ -1935,9 +2085,11 @@ export default function ProductRoot() {
           }
           reportBeforeAnalysisSlot={
             isApollo && adaptedApolloReport ? (
-              <ApolloReportProvenanceStrip
+              <ApolloReportSummaryStrip
                 report={adaptedApolloReport.raw}
                 historical={adaptedApolloReport.historical}
+                onSeek={seekApollo}
+                onOpenLive={() => requestCockpitScreen("live")}
               />
             ) : undefined
           }
@@ -1983,6 +2135,17 @@ export default function ProductRoot() {
             onSeek={seekApollo}
           />
         )}
+
+        <ModelSettingsModal
+          open={settingsModal.open}
+          initialTab={settingsModal.tab}
+          snapshot={modelSnapshot}
+          onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
+          onSnapshotUpdated={(next) => {
+            setModelSnapshotOverride(next);
+            bumpModelConfigRevision((v) => v + 1);
+          }}
+        />
       </>
     );
 

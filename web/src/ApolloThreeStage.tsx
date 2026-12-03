@@ -13,6 +13,7 @@ import {
   Crosshair,
   Eye,
   Layers,
+  Loader2,
   Navigation,
   Pin,
   PinOff,
@@ -59,8 +60,13 @@ export function apolloToThree(x: number, y: number, z = 0): THREE.Vector3 {
 
 type ProjectedLabel = {
   key: string;
+  anchorX: number;
+  anchorY: number;
   x: number;
   y: number;
+  boxW: number;
+  boxH: number;
+  side: "left" | "right";
   kind: "obstacle" | "error" | "clearance" | "tick";
   obstacleId?: number;
   selected?: boolean;
@@ -69,17 +75,105 @@ type ProjectedLabel = {
   tone?: "amber" | "emerald" | "cyan" | "coral" | "lime";
 };
 
+function decisionLabelZh(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const k = raw.trim().toUpperCase();
+  const map: Record<string, string> = {
+    STOP: "停车避让",
+    STOP_REASON_OBSTACLE: "遇障停车",
+    STOP_REASON_SIGNAL: "红灯停车",
+    STOP_REASON_STOP_SIGN: "停牌停车",
+    STOP_REASON_DESTINATION: "到达停车",
+    LEFT_NUDGE: "向左绕障",
+    RIGHT_NUDGE: "向右绕障",
+    NUDGE: "横向绕障",
+    OVERTAKE: "超车通过",
+    YIELD: "减速让行",
+    FOLLOW: "跟车行驶",
+    IGNORE: "忽略",
+    SIDE_PASS: "侧向通过",
+  };
+  return map[k] ?? raw;
+}
+
 type ObstacleVisual = {
   id: number;
   root: THREE.Group;
+  shadow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   body: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
   cabin: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
-  nose: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
-  edges: THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial>;
-  ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
-  speedShaft: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
-  speedHead: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
+  roof: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
+  headlights: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
+  taillights: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
+  wheels: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial>[];
+  haloFrame: THREE.LineLoop<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  speedShaft: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  speedHead: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 };
+
+function buildDashedRibbonGeometry(
+  pts: { x: number; y: number }[],
+  width: number,
+  yHeight: number,
+  dashLen = 2.8,
+  gapLen = 3.0,
+): THREE.BufferGeometry | null {
+  if (pts.length < 2) return null;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const half = width * 0.5;
+  const cycle = dashLen + gapLen;
+  let dist = 0;
+
+  for (let i = 1; i < pts.length; i += 1) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (segLen < 1e-4) continue;
+    const dx = (b.x - a.x) / segLen;
+    const dy = (b.y - a.y) / segLen;
+    const nx = -dy;
+    const ny = dx;
+
+    let pos = 0;
+    let guard = 0;
+    while (pos < segLen - 1e-5 && guard < 2000) {
+      guard += 1;
+      const mod = ((dist + pos) % cycle + cycle) % cycle;
+      if (mod < dashLen - 1e-5) {
+        const take = Math.min(segLen - pos, dashLen - mod);
+        if (take > 0.08) {
+          const sx = a.x + dx * pos;
+          const sy = a.y + dy * pos;
+          const ex = a.x + dx * (pos + take);
+          const ey = a.y + dy * (pos + take);
+          const p0 = apolloToThree(sx + nx * half, sy + ny * half, yHeight);
+          const p1 = apolloToThree(sx - nx * half, sy - ny * half, yHeight);
+          const p2 = apolloToThree(ex + nx * half, ey + ny * half, yHeight);
+          const p3 = apolloToThree(ex - nx * half, ey - ny * half, yHeight);
+          const base = positions.length / 3;
+          positions.push(
+            p0.x, p0.y, p0.z,
+            p1.x, p1.y, p1.z,
+            p2.x, p2.y, p2.z,
+            p3.x, p3.y, p3.z,
+          );
+          indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
+        pos += Math.max(1e-3, take);
+      } else {
+        pos += Math.max(1e-3, Math.min(segLen - pos, cycle - mod));
+      }
+    }
+    dist += segLen;
+  }
+  if (!positions.length) return null;
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
 
 function disposeObject3D(root: THREE.Object3D) {
   const geometries = new Set<THREE.BufferGeometry>();
@@ -214,93 +308,131 @@ function buildEgoVehicle(): {
   const bodyGroup = new THREE.Group();
   bodyGroup.position.set(shiftX, 0, 0);
 
-  // Ground contact shadow
+  // Soft ground contact shadow (Tesla / Waymo SR style)
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.1, 2.35),
+    new THREE.PlaneGeometry(5.15, 2.38),
     new THREE.MeshBasicMaterial({
-      color: 0x020709,
+      color: 0x040b10,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.56,
       depthWrite: false,
     }),
   );
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.02;
+  shadow.position.y = 0.025;
   bodyGroup.add(shadow);
 
-  // Lower chassis (4.70m x 2.06m)
-  const chassisGeom = new THREE.BoxGeometry(4.7, 0.66, 2.06);
+  // Lower sculpted EV sedan body (4.70m x 2.02m, pearlescent white)
   const chassisMat = new THREE.MeshStandardMaterial({
-    color: 0xf0f7fb,
-    roughness: 0.28,
-    metalness: 0.22,
+    color: 0xf4f8fc,
+    roughness: 0.24,
+    metalness: 0.16,
   });
-  const chassis = new THREE.Mesh(chassisGeom, chassisMat);
-  chassis.position.y = 0.52;
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(4.72, 0.52, 2.02), chassisMat);
+  chassis.position.y = 0.48;
   bodyGroup.add(chassis);
 
-  const chassisEdges = new THREE.LineSegments(
-    new THREE.EdgesGeometry(chassisGeom),
-    new THREE.LineBasicMaterial({ color: 0x5fd6f4, transparent: true, opacity: 0.88 }),
+  // Subtle hood/trunk shoulder contour
+  const upperDeck = new THREE.Mesh(
+    new THREE.BoxGeometry(4.42, 0.2, 1.92),
+    new THREE.MeshStandardMaterial({ color: 0xeaf2f8, roughness: 0.22, metalness: 0.2 }),
   );
-  chassisEdges.position.copy(chassis.position);
-  bodyGroup.add(chassisEdges);
+  upperDeck.position.set(-0.04, 0.82, 0);
+  bodyGroup.add(upperDeck);
 
-  // Cabin / greenhouse
-  const cabinGeom = new THREE.BoxGeometry(2.35, 0.56, 1.68);
-  const cabinMat = new THREE.MeshStandardMaterial({
-    color: 0x1b3544,
-    roughness: 0.18,
-    metalness: 0.45,
-  });
-  const cabin = new THREE.Mesh(cabinGeom, cabinMat);
-  cabin.position.set(-0.18, 1.12, 0);
+  // Dark smoked-glass greenhouse cabin
+  const cabin = new THREE.Mesh(
+    new THREE.BoxGeometry(2.38, 0.52, 1.66),
+    new THREE.MeshStandardMaterial({
+      color: 0x162b3a,
+      roughness: 0.12,
+      metalness: 0.55,
+    }),
+  );
+  cabin.position.set(-0.22, 1.15, 0);
   bodyGroup.add(cabin);
 
-  // Roof LiDAR/sensor puck + forward direction chevron
-  const puck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.22, 0.26, 0.18, 16),
-    new THREE.MeshStandardMaterial({ color: 0x3ec8e8, roughness: 0.3 }),
+  // Sleek pearlescent roof panel (gives unmistakable EV silhouette from BEV & 3D!)
+  const roofCap = new THREE.Mesh(
+    new THREE.BoxGeometry(1.64, 0.06, 1.54),
+    new THREE.MeshStandardMaterial({ color: 0xeef5fa, roughness: 0.25, metalness: 0.18 }),
   );
-  puck.position.set(0.1, 1.49, 0);
+  roofCap.position.set(-0.28, 1.43, 0);
+  bodyGroup.add(roofCap);
+
+  // Subtle autonomous-driving roof sensor puck + halo ring
+  const puck = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.22, 0.12, 18),
+    new THREE.MeshStandardMaterial({ color: 0x26b7e8, roughness: 0.22, metalness: 0.35 }),
+  );
+  puck.position.set(-0.05, 1.51, 0);
   bodyGroup.add(puck);
 
-  // 4 wheels
-  const wheelGeom = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 16);
+  // Subtle cyan ground framing outline underneath ego so its exact footprint reads cleanly
+  const egoFootprintPts = [
+    new THREE.Vector3(-2.42, 0.045, -1.06),
+    new THREE.Vector3(2.42, 0.045, -1.06),
+    new THREE.Vector3(2.42, 0.045, 1.06),
+    new THREE.Vector3(-2.42, 0.045, 1.06),
+  ];
+  bodyGroup.add(
+    new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints(egoFootprintPts),
+      new THREE.LineBasicMaterial({ color: 0x56ccf2, transparent: true, opacity: 0.62 }),
+    ),
+  );
+
+  // 4 tires with alloy hubs
+  const wheelGeom = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 18);
   wheelGeom.rotateX(Math.PI / 2);
-  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x10191e, roughness: 0.7 });
-  for (const wx of [-1.35, 1.35]) {
-    for (const wz of [-0.98, 0.98]) {
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111a20, roughness: 0.78 });
+  const rimGeom = new THREE.CylinderGeometry(0.18, 0.18, 0.255, 14);
+  rimGeom.rotateX(Math.PI / 2);
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x9cb4c4, roughness: 0.35, metalness: 0.6 });
+  for (const wx of [-1.36, 1.36]) {
+    for (const wz of [-0.96, 0.96]) {
       const wheel = new THREE.Mesh(wheelGeom, wheelMat);
       wheel.position.set(wx, 0.34, wz);
-      bodyGroup.add(wheel);
+      const rim = new THREE.Mesh(rimGeom, rimMat);
+      rim.position.set(wx, 0.34, wz);
+      bodyGroup.add(wheel, rim);
     }
   }
 
-  // Headlights + forward light cones
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xdffbff });
-  for (const hz of [-0.72, 0.72]) {
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.34), headMat);
-    lamp.position.set(2.36, 0.58, hz);
+  // LED headlights + soft tapered headlight glow on asphalt
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4fcff });
+  for (const hz of [-0.7, 0.7]) {
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.38), headMat);
+    lamp.position.set(2.36, 0.56, hz);
     bodyGroup.add(lamp);
   }
-  const beamGeom = new THREE.PlaneGeometry(7.5, 3.6);
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: 0x62def8,
-    transparent: true,
-    opacity: 0.11,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const beam = new THREE.Mesh(beamGeom, beamMat);
-  beam.rotation.x = -Math.PI / 2;
-  beam.position.set(6.1, 0.025, 0);
-  bodyGroup.add(beam);
+  const beamVerts = new Float32Array([
+    2.36, 0.032, -0.82,
+    2.36, 0.032, 0.82,
+    9.2, 0.032, 2.05,
+    2.36, 0.032, -0.82,
+    9.2, 0.032, 2.05,
+    9.2, 0.032, -2.05,
+  ]);
+  const beamGeom = new THREE.BufferGeometry();
+  beamGeom.setAttribute("position", new THREE.BufferAttribute(beamVerts, 3));
+  bodyGroup.add(
+    new THREE.Mesh(
+      beamGeom,
+      new THREE.MeshBasicMaterial({
+        color: 0x7adcf8,
+        transparent: true,
+        opacity: 0.08,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    ),
+  );
 
-  // Rear brake light bar
-  const brakeMat = new THREE.MeshBasicMaterial({ color: 0x8a2232 });
-  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 1.66), brakeMat);
-  tailBar.position.set(-2.36, 0.62, 0);
+  // Full-width LED taillight bar
+  const brakeMat = new THREE.MeshBasicMaterial({ color: 0xa62639 });
+  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.13, 1.72), brakeMat);
+  tailBar.position.set(-2.36, 0.58, 0);
   bodyGroup.add(tailBar);
 
   root.add(bodyGroup);
@@ -311,68 +443,112 @@ function createObstacleVisual(id: number): ObstacleVisual {
   const root = new THREE.Group();
   root.userData.obstacleId = id;
 
-  const bodyGeom = new THREE.BoxGeometry(1, 1, 1);
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0x3b8f9e,
-    roughness: 0.35,
-    metalness: 0.18,
-    transparent: true,
-    opacity: 0.88,
-  });
-  const body = new THREE.Mesh(bodyGeom, bodyMat);
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.12, 1.18),
+    new THREE.MeshBasicMaterial({
+      color: 0x040b10,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+    }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.025;
+
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({
+      color: 0x5b96b8,
+      roughness: 0.3,
+      metalness: 0.2,
+    }),
+  );
   body.userData.obstacleId = id;
 
-  const cabinGeom = new THREE.BoxGeometry(0.52, 0.42, 0.82);
-  const cabinMat = new THREE.MeshStandardMaterial({
-    color: 0x162c34,
-    roughness: 0.25,
-    metalness: 0.35,
-    transparent: true,
-    opacity: 0.9,
-  });
-  const cabin = new THREE.Mesh(cabinGeom, cabinMat);
+  const cabin = new THREE.Mesh(
+    new THREE.BoxGeometry(0.52, 0.38, 0.82),
+    new THREE.MeshStandardMaterial({
+      color: 0x162b38,
+      roughness: 0.15,
+      metalness: 0.5,
+    }),
+  );
   cabin.userData.obstacleId = id;
 
-  const noseGeom = new THREE.ConeGeometry(0.32, 0.62, 4);
-  noseGeom.rotateZ(-Math.PI / 2);
-  const noseMat = new THREE.MeshBasicMaterial({ color: 0xeafcff });
-  const nose = new THREE.Mesh(noseGeom, noseMat);
-  nose.userData.obstacleId = id;
+  const roof = new THREE.Mesh(
+    new THREE.BoxGeometry(0.36, 0.05, 0.74),
+    new THREE.MeshStandardMaterial({
+      color: 0x9dc2d6,
+      roughness: 0.32,
+      metalness: 0.18,
+    }),
+  );
+  roof.userData.obstacleId = id;
 
-  const edges = new THREE.LineSegments(
-    new THREE.EdgesGeometry(bodyGeom),
-    new THREE.LineBasicMaterial({ color: 0x9ce8f0, transparent: true, opacity: 0.95 }),
+  const headlights = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, 0.12, 0.72),
+    new THREE.MeshBasicMaterial({ color: 0xf4fcff }),
+  );
+  const taillights = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, 0.12, 0.76),
+    new THREE.MeshBasicMaterial({ color: 0xe64553 }),
   );
 
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.62, 0.76, 32),
+  const wheelGeom = new THREE.CylinderGeometry(0.31, 0.31, 0.22, 14);
+  wheelGeom.rotateX(Math.PI / 2);
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x10191f, roughness: 0.8 });
+  const wheels: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial>[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    const w = new THREE.Mesh(wheelGeom, wheelMat);
+    wheels.push(w);
+  }
+
+  // Sleek ground-level rectangular highlight frame (NEVER obscures car body/wheels!)
+  const haloPts = [
+    new THREE.Vector3(-0.56, 0.048, -0.58),
+    new THREE.Vector3(0.56, 0.048, -0.58),
+    new THREE.Vector3(0.56, 0.048, 0.58),
+    new THREE.Vector3(-0.56, 0.048, 0.58),
+  ];
+  const haloFrame = new THREE.LineLoop(
+    new THREE.BufferGeometry().setFromPoints(haloPts),
+    new THREE.LineBasicMaterial({ color: 0xf7c948, transparent: true, opacity: 0.92 }),
+  );
+  haloFrame.visible = false;
+
+  // Flat ground velocity arrow (clean & subtle on asphalt, never clutters car roof)
+  const speedShaft = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 0.16),
     new THREE.MeshBasicMaterial({
-      color: 0xe2f665,
+      color: 0x5eead4,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
   );
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.04;
-  ring.visible = false;
+  speedShaft.rotation.x = -Math.PI / 2;
 
-  const shaftGeom = new THREE.CylinderGeometry(0.06, 0.06, 1, 8);
-  shaftGeom.rotateZ(-Math.PI / 2);
-  const speedShaft = new THREE.Mesh(
-    shaftGeom,
-    new THREE.MeshBasicMaterial({ color: 0x7ef2c8 }),
-  );
-  const headGeom = new THREE.ConeGeometry(0.22, 0.55, 10);
-  headGeom.rotateZ(-Math.PI / 2);
+  const arrowVerts = new Float32Array([
+    0.55, 0, 0,
+    -0.25, 0, -0.34,
+    -0.25, 0, 0.34,
+  ]);
+  const arrowGeom = new THREE.BufferGeometry();
+  arrowGeom.setAttribute("position", new THREE.BufferAttribute(arrowVerts, 3));
   const speedHead = new THREE.Mesh(
-    headGeom,
-    new THREE.MeshBasicMaterial({ color: 0x7ef2c8 }),
+    arrowGeom,
+    new THREE.MeshBasicMaterial({
+      color: 0x5eead4,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
   );
 
-  root.add(body, cabin, nose, edges, ring, speedShaft, speedHead);
-  return { id, root, body, cabin, nose, edges, ring, speedShaft, speedHead };
+  root.add(shadow, body, cabin, roof, headlights, taillights, ...wheels, haloFrame, speedShaft, speedHead);
+  return { id, root, shadow, body, cabin, roof, headlights, taillights, wheels, haloFrame, speedShaft, speedHead };
 }
 
 function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefined) {
@@ -380,7 +556,7 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
   if (!env) return;
 
   if (!env.map.available) {
-    // Truthful fallback: local 3D metric scale rings & axes around scene bounds center
+    // Truthful fallback: local 3D metric scale rings around scene bounds center
     const cx = (env.bounds.min_x + env.bounds.max_x) * 0.5;
     const cy = (env.bounds.min_y + env.bounds.max_y) * 0.5;
     const center = apolloToThree(cx, cy, 0);
@@ -389,7 +565,7 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
         const a = (idx / 72) * Math.PI * 2;
         return new THREE.Vector3(
           center.x + Math.cos(a) * r,
-          0.02,
+          0.025,
           center.z + Math.sin(a) * r,
         );
       });
@@ -397,9 +573,9 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
         new THREE.LineLoop(
           new THREE.BufferGeometry().setFromPoints(pts),
           new THREE.LineBasicMaterial({
-            color: 0x457c7a,
+            color: 0x4b8792,
             transparent: true,
-            opacity: 0.28,
+            opacity: 0.34,
             depthWrite: false,
           }),
         ),
@@ -408,27 +584,27 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
     return;
   }
 
-  // 1. Junction polygons
+  // 1. Junction asphalt decks
   for (const junc of env.map.junctions) {
     if (junc.points.length < 3) continue;
     const shape = new THREE.Shape(
       junc.points.map(([x, y]) => new THREE.Vector2(x, y)),
     );
     const geom = new THREE.ShapeGeometry(shape);
-    // Map Shape (x, y) -> Three (x, 0.008, -y)
     const pos = geom.attributes.position;
     for (let i = 0; i < pos.count; i += 1) {
       const px = pos.getX(i);
       const py = pos.getY(i);
-      pos.setXYZ(i, px, 0.008, -py);
+      pos.setXYZ(i, px, 0.012, -py);
     }
     geom.computeVertexNormals();
     group.add(
       new THREE.Mesh(
         geom,
         new THREE.MeshStandardMaterial({
-          color: 0x10252a,
-          roughness: 0.92,
+          color: 0x22323d,
+          roughness: 0.84,
+          metalness: 0.06,
           side: THREE.DoubleSide,
           depthWrite: false,
         }),
@@ -436,113 +612,127 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
     );
   }
 
-  // 2. Lane asphalt ribbons, centerlines, and typed boundaries
+  // 2. Lane asphalt ribbons & crisp ground-hugging MESH markings (never 1px hairline!)
   for (const lane of env.map.lanes) {
     for (const seg of lane.center) {
       const pts = seg.map(([x, y]) => ({ x, y }));
-      const roadGeom = buildRibbonGeometry(pts, 3.65, 0.01, false);
+      const roadGeom = buildRibbonGeometry(pts, 3.74, 0.015, false);
       if (roadGeom) {
         group.add(
           new THREE.Mesh(
             roadGeom,
             new THREE.MeshStandardMaterial({
-              color: 0x11262c,
-              roughness: 0.88,
-              metalness: 0.06,
+              color: 0x23333e,
+              roughness: 0.82,
+              metalness: 0.05,
               side: THREE.DoubleSide,
               depthWrite: false,
             }),
           ),
         );
       }
-      const centerLine = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(
-          seg.map(([x, y]) => apolloToThree(x, y, 0.018)),
-        ),
-        new THREE.LineDashedMaterial({
-          color: 0x38696c,
-          dashSize: 1.6,
-          gapSize: 2.8,
-          transparent: true,
-          opacity: 0.42,
-        }),
-      );
-      centerLine.computeLineDistances();
-      group.add(centerLine);
+      // Subtle lane-center guidance dash
+      const centerDash = buildDashedRibbonGeometry(pts, 0.06, 0.022, 1.4, 3.8);
+      if (centerDash) {
+        group.add(
+          new THREE.Mesh(
+            centerDash,
+            new THREE.MeshBasicMaterial({
+              color: 0x4f7685,
+              transparent: true,
+              opacity: 0.24,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          ),
+        );
+      }
     }
 
     const addBoundary = (polylines: [number, number][][], kind: string) => {
       if (kind === "VIRTUAL") return;
       for (const poly of polylines) {
         if (poly.length < 2) continue;
+        const pts = poly.map(([x, y]) => ({ x, y }));
         if (kind === "CURB") {
-          const curbPts = poly.map(([x, y]) => ({ x, y }));
-          const curbRibbon = buildRibbonGeometry(curbPts, 0.28, 0.06, false);
+          const curbRibbon = buildRibbonGeometry(pts, 0.42, 0.068, false);
           if (curbRibbon) {
             group.add(
               new THREE.Mesh(
                 curbRibbon,
                 new THREE.MeshStandardMaterial({
-                  color: 0x457472,
-                  roughness: 0.65,
+                  color: 0x466270,
+                  roughness: 0.62,
+                  metalness: 0.08,
                   side: THREE.DoubleSide,
                 }),
               ),
             );
           }
-          group.add(
-            new THREE.Line(
-              new THREE.BufferGeometry().setFromPoints(
-                poly.map(([x, y]) => apolloToThree(x, y, 0.08)),
+          const curbEdge = buildRibbonGeometry(pts, 0.11, 0.075, false);
+          if (curbEdge) {
+            group.add(
+              new THREE.Mesh(
+                curbEdge,
+                new THREE.MeshBasicMaterial({
+                  color: 0xc0dce3,
+                  transparent: true,
+                  opacity: 0.78,
+                  side: THREE.DoubleSide,
+                  depthWrite: false,
+                }),
               ),
-              new THREE.LineBasicMaterial({
-                color: 0x8bc2bc,
-                transparent: true,
-                opacity: 0.85,
-              }),
-            ),
-          );
+            );
+          }
         } else if (kind.includes("YELLOW")) {
-          group.add(
-            new THREE.Line(
-              new THREE.BufferGeometry().setFromPoints(
-                poly.map(([x, y]) => apolloToThree(x, y, 0.03)),
+          const yellowRibbon = buildRibbonGeometry(pts, 0.16, 0.032, false);
+          if (yellowRibbon) {
+            group.add(
+              new THREE.Mesh(
+                yellowRibbon,
+                new THREE.MeshBasicMaterial({
+                  color: 0xf5c44f,
+                  transparent: true,
+                  opacity: 0.9,
+                  side: THREE.DoubleSide,
+                  depthWrite: false,
+                }),
               ),
-              new THREE.LineBasicMaterial({
-                color: 0xeab949,
-                transparent: true,
-                opacity: 0.88,
-              }),
-            ),
-          );
+            );
+          }
         } else if (kind === "SOLID_WHITE") {
-          group.add(
-            new THREE.Line(
-              new THREE.BufferGeometry().setFromPoints(
-                poly.map(([x, y]) => apolloToThree(x, y, 0.03)),
+          const whiteRibbon = buildRibbonGeometry(pts, 0.15, 0.032, false);
+          if (whiteRibbon) {
+            group.add(
+              new THREE.Mesh(
+                whiteRibbon,
+                new THREE.MeshBasicMaterial({
+                  color: 0xe4f3f7,
+                  transparent: true,
+                  opacity: 0.86,
+                  side: THREE.DoubleSide,
+                  depthWrite: false,
+                }),
               ),
-              new THREE.LineBasicMaterial({
-                color: 0xd9f0ec,
-                transparent: true,
-                opacity: 0.82,
-              }),
-            ),
-          );
+            );
+          }
         } else {
-          const dashed = new THREE.Line(
-            new THREE.BufferGeometry().setFromPoints(
-              poly.map(([x, y]) => apolloToThree(x, y, 0.03)),
-            ),
-            new THREE.LineDashedMaterial({
-              color: 0xc2e5df,
-              dashSize: 2.6,
-              gapSize: 2.6,
-              transparent: true,
-              opacity: 0.76,
-            }),
-          );
-          dashed.computeLineDistances();
-          group.add(dashed);
+          // Crisp dashed white lane divider ribbon (Waymo/Tesla style)
+          const dashRibbon = buildDashedRibbonGeometry(pts, 0.15, 0.032, 3.0, 3.2);
+          if (dashRibbon) {
+            group.add(
+              new THREE.Mesh(
+                dashRibbon,
+                new THREE.MeshBasicMaterial({
+                  color: 0xd9eef4,
+                  transparent: true,
+                  opacity: 0.85,
+                  side: THREE.DoubleSide,
+                  depthWrite: false,
+                }),
+              ),
+            );
+          }
         }
       }
     };
@@ -554,18 +744,25 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
   // 3. Crosswalks
   for (const cw of env.map.crosswalks) {
     if (cw.points.length < 3) continue;
-    const pts = [...cw.points, cw.points[0]].map(([x, y]) =>
-      apolloToThree(x, y, 0.035),
-    );
-    group.add(
-      new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: 0xdef5ef, transparent: true, opacity: 0.72 }),
-      ),
-    );
+    const pts = [...cw.points, cw.points[0]].map(([x, y]) => ({ x, y }));
+    const cwRibbon = buildRibbonGeometry(pts, 0.24, 0.038, false);
+    if (cwRibbon) {
+      group.add(
+        new THREE.Mesh(
+          cwRibbon,
+          new THREE.MeshBasicMaterial({
+            color: 0xe4f6f2,
+            transparent: true,
+            opacity: 0.78,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        ),
+      );
+    }
   }
 
-  // 4. Stop lines & traffic control markers (signal / stop_sign / yield)
+  // 4. Stop lines & traffic control markers
   const features = [
     ...env.map.signals,
     ...env.map.stop_signs,
@@ -580,7 +777,7 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
           : 0xf4c152;
     for (const sl of feat.stop_lines) {
       const stopPts = sl.map(([x, y]) => ({ x, y }));
-      const bar = buildRibbonGeometry(stopPts, 0.38, 0.038, false);
+      const bar = buildRibbonGeometry(stopPts, 0.42, 0.04, false);
       if (bar) {
         group.add(
           new THREE.Mesh(
@@ -588,7 +785,7 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
             new THREE.MeshBasicMaterial({
               color,
               transparent: true,
-              opacity: 0.86,
+              opacity: 0.88,
               side: THREE.DoubleSide,
             }),
           ),
@@ -598,7 +795,7 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
         const anchor = apolloToThree(sl[0][0], sl[0][1], 0);
         const pole = new THREE.Mesh(
           new THREE.CylinderGeometry(0.06, 0.08, 3.2, 8),
-          new THREE.MeshStandardMaterial({ color: 0x719290 }),
+          new THREE.MeshStandardMaterial({ color: 0x7d9da0 }),
         );
         pole.position.set(anchor.x, 1.6, anchor.z);
         const lamp = new THREE.Mesh(
@@ -661,6 +858,7 @@ export function PersistentApolloStage({
   const [webglError, setWebglError] = useState(false);
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
+  const [renderedSceneId, setRenderedSceneId] = useState<string>("");
 
   // Reparent the single persistent DOM host into the active screen's videoSlotRef!
   useLayoutEffect(() => {
@@ -760,21 +958,24 @@ export function PersistentApolloStage({
       });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       const scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x071417);
-      scene.fog = new THREE.FogExp2(0x071417, 0.0024);
+      scene.background = new THREE.Color(0x0c1922);
+      scene.fog = new THREE.FogExp2(0x0c1922, 0.00145);
 
       const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.4, 650);
 
-      const hemi = new THREE.HemisphereLight(0xd9f7f4, 0x0b1d21, 1.15);
-      const dir = new THREE.DirectionalLight(0xffffff, 1.05);
-      dir.position.set(-35, 65, 28);
-      scene.add(hemi, dir);
+      // 3-point studio lighting (Waymo / Tesla SR clarity)
+      const hemi = new THREE.HemisphereLight(0xf0f8ff, 0x1a303b, 1.55);
+      const keyLight = new THREE.DirectionalLight(0xfff7eb, 1.35);
+      keyLight.position.set(-40, 80, 35);
+      const rimLight = new THREE.DirectionalLight(0x7cd4f5, 0.55);
+      rimLight.position.set(45, 35, -35);
+      scene.add(hemi, keyLight, rimLight);
 
-      const grid = new THREE.GridHelper(320, 32, 0x2f6364, 0x143034);
+      const grid = new THREE.GridHelper(320, 32, 0x2c5764, 0x152f38);
       const gmats = Array.isArray(grid.material) ? grid.material : [grid.material];
       gmats.forEach((m) => {
         m.transparent = true;
-        m.opacity = 0.34;
+        m.opacity = 0.24;
         m.depthWrite = false;
       });
       scene.add(grid);
@@ -850,6 +1051,18 @@ export function PersistentApolloStage({
     rigRef.current.initializedScene = "";
     rigRef.current.panX = 0;
     rigRef.current.panZ = 0;
+    if (!env || env.scene_id !== sceneId) {
+      setRenderedSceneId("");
+      return;
+    }
+    let cancelled = false;
+    const raf1 = requestAnimationFrame(() => {
+      if (!cancelled) setRenderedSceneId(sceneId);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+    };
   }, [env, sceneId]);
 
   // Auto-frame helper ("聚焦目标" / anomaly focus)
@@ -938,7 +1151,7 @@ export function PersistentApolloStage({
 
     const pose = interpolateMotionAt(env, currentTime);
 
-    // 1. Ego History Trail (fading slate-cyan ribbon + time ticks)
+    // 1. Ego History Trail (quiet muted slate trail behind ego)
     if (layers.egoHistory) {
       const trailPts =
         pose?.trail && pose.trail.length >= 2
@@ -947,7 +1160,7 @@ export function PersistentApolloStage({
               (p): p is { x: number; y: number } =>
                 typeof p.x === "number" && typeof p.y === "number",
             );
-      const ribbon = buildRibbonGeometry(trailPts, 0.52, 0.04, true);
+      const ribbon = buildRibbonGeometry(trailPts, 0.4, 0.036, true);
       if (ribbon) {
         rt.overlayGroup.add(
           new THREE.Mesh(
@@ -956,7 +1169,7 @@ export function PersistentApolloStage({
               color: 0x6ea8ff,
               vertexColors: true,
               transparent: true,
-              opacity: 0.65,
+              opacity: 0.3,
               side: THREE.DoubleSide,
               depthWrite: false,
             }),
@@ -965,59 +1178,46 @@ export function PersistentApolloStage({
       }
     }
 
-    // 2. Ego Future Planned Trajectory (wide glowing cyan corridor + forward chevrons)
+    // 2. Ego Future Planned Corridor (Tesla FSD / Waymo glowing blue lane carpet + chevrons)
     if (layers.egoPlanned && frame?.planning?.points.length) {
       const planPts = frame.planning.points.filter(
         (p): p is Point & { x: number; y: number } =>
           typeof p.x === "number" && typeof p.y === "number",
       );
-      const corridor = buildRibbonGeometry(planPts, 1.15, 0.048, false);
+      const corridor = buildRibbonGeometry(planPts, 1.66, 0.048, false);
       if (corridor) {
         rt.overlayGroup.add(
           new THREE.Mesh(
             corridor,
             new THREE.MeshBasicMaterial({
-              color: 0x3fd4f7,
+              color: 0x38bdf8,
               transparent: true,
-              opacity: 0.28,
+              opacity: 0.24,
               side: THREE.DoubleSide,
               depthWrite: false,
             }),
           ),
         );
       }
-      const centerRibbon = buildRibbonGeometry(planPts, 0.24, 0.055, false);
+      const centerRibbon = buildRibbonGeometry(planPts, 0.22, 0.056, false);
       if (centerRibbon) {
         rt.overlayGroup.add(
           new THREE.Mesh(
             centerRibbon,
             new THREE.MeshBasicMaterial({
-              color: 0x8be9ff,
+              color: 0x7ee8ff,
               transparent: true,
-              opacity: 0.92,
+              opacity: 0.88,
               side: THREE.DoubleSide,
               depthWrite: false,
             }),
           ),
         );
       }
-      addDirectionChevrons(rt.overlayGroup, planPts, 0xbbf4ff, 0.068, 6.5, 0.65);
-
-      // +1s, +2s, +3s time ticks on planned path
-      [1, 2, 3].forEach((sec) => {
-        const tick = planPts.find((p) => typeof p.dt === "number" && Math.abs(p.dt - sec) < 0.08);
-        if (tick) {
-          const marker = new THREE.Mesh(
-            new THREE.SphereGeometry(0.22, 10, 10),
-            new THREE.MeshBasicMaterial({ color: 0xbaf5ff }),
-          );
-          marker.position.copy(apolloToThree(tick.x, tick.y, 0.12));
-          rt.overlayGroup.add(marker);
-        }
-      });
+      addDirectionChevrons(rt.overlayGroup, planPts, 0xc7f5ff, 0.068, 7.0, 0.62);
     }
 
-    // 3. Target Predicted Trajectories (directional chevrons, probability-weighted width/alpha)
+    // 3. Target Predicted Trajectories (warm amber ribbon + milestone markers)
     if (layers.targetPredicted && activePrediction?.modes.length) {
       activePrediction.modes.forEach((mode, idx) => {
         const mPts = mode.points.filter(
@@ -1027,10 +1227,10 @@ export function PersistentApolloStage({
         if (mPts.length < 2) return;
         const isSelectedMode = idx === Math.min(selectedModeIdx, activePrediction.modes.length - 1);
         const prob = typeof mode.probability === "number" ? mode.probability : 0.5;
-        const width = isSelectedMode ? 0.36 : Math.max(0.16, 0.3 * prob);
-        const opacity = isSelectedMode ? 0.94 : Math.max(0.28, 0.55 * prob);
-        const color = isSelectedMode ? 0xffb347 : 0xd99b52;
-        const ribbon = buildRibbonGeometry(mPts, width, 0.075 + idx * 0.005, false);
+        const width = isSelectedMode ? 0.52 : Math.max(0.18, 0.34 * prob);
+        const opacity = isSelectedMode ? 0.56 : Math.max(0.22, 0.42 * prob);
+        const color = isSelectedMode ? 0xf59e0b : 0xd99b52;
+        const ribbon = buildRibbonGeometry(mPts, width, 0.072 + idx * 0.004, false);
         if (ribbon) {
           rt.overlayGroup.add(
             new THREE.Mesh(
@@ -1046,23 +1246,23 @@ export function PersistentApolloStage({
           );
         }
         if (isSelectedMode) {
-          addDirectionChevrons(rt.overlayGroup, mPts, 0xffe099, 0.09, 4.8, 0.58);
-          [1, 2, 3, 4, 5].forEach((sec) => {
+          addDirectionChevrons(rt.overlayGroup, mPts, 0xfde68a, 0.085, 5.5, 0.55);
+          [1, 2, 3].forEach((sec) => {
             const tick = mPts.find((p) => typeof p.dt === "number" && Math.abs(p.dt - sec) < 0.08);
             if (tick) {
-              const ring = new THREE.Mesh(
-                new THREE.SphereGeometry(0.22, 10, 10),
-                new THREE.MeshBasicMaterial({ color: 0xffcf70 }),
+              const dot = new THREE.Mesh(
+                new THREE.SphereGeometry(0.18, 10, 10),
+                new THREE.MeshBasicMaterial({ color: 0xfcd34d }),
               );
-              ring.position.copy(apolloToThree(tick.x, tick.y, 0.14));
-              rt.overlayGroup.add(ring);
+              dot.position.copy(apolloToThree(tick.x, tick.y, 0.13));
+              rt.overlayGroup.add(dot);
             }
           });
         }
       });
     }
 
-    // 4. Target Post-hoc Observed Trajectory (emerald dashed line + beads)
+    // 4. Target Post-hoc Actual Observed Trajectory (crisp emerald dashed ribbon mesh!)
     if (layers.targetObserved && activePrediction) {
       const obsPts =
         "observedSamples" in activePrediction
@@ -1073,32 +1273,21 @@ export function PersistentApolloStage({
           typeof p.x === "number" && typeof p.y === "number",
       );
       if (validObs.length >= 2) {
-        const line = new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(
-            validObs.map((p) => apolloToThree(p.x, p.y, 0.085)),
-          ),
-          new THREE.LineDashedMaterial({
-            color: 0x4ee6b8,
-            dashSize: 1.1,
-            gapSize: 0.85,
-            transparent: true,
-            opacity: 0.92,
-          }),
-        );
-        line.computeLineDistances();
-        rt.overlayGroup.add(line);
-
-        const beadGeom = new THREE.SphereGeometry(0.16, 8, 8);
-        const beadMat = new THREE.MeshBasicMaterial({ color: 0x72f7ce });
-        validObs
-          .filter((_, i) => i % 4 === 0 || i === validObs.length - 1)
-          .forEach((p) => {
-            const bead = new THREE.Mesh(beadGeom.clone(), beadMat.clone());
-            bead.position.copy(apolloToThree(p.x, p.y, 0.11));
-            rt.overlayGroup.add(bead);
-          });
-        beadGeom.dispose();
-        beadMat.dispose();
+        const dashedMesh = buildDashedRibbonGeometry(validObs, 0.24, 0.084, 1.5, 1.1);
+        if (dashedMesh) {
+          rt.overlayGroup.add(
+            new THREE.Mesh(
+              dashedMesh,
+              new THREE.MeshBasicMaterial({
+                color: 0x34d399,
+                transparent: true,
+                opacity: 0.92,
+                side: THREE.DoubleSide,
+                depthWrite: false,
+              }),
+            ),
+          );
+        }
       }
     }
 
@@ -1169,26 +1358,28 @@ export function PersistentApolloStage({
       }
     }
 
-    // 6. Body Clearance Footprints & Nearest-Point Calipers
+    // 6. Vehicle Spacing Footprint & Ground-Level Bumper Distance Bridge (red if <1.5m!)
     const cg = frame?.clearance_geometry;
     if (layers.bodyClearance && cg?.computable) {
-      const drawOutline = (corners: [number, number][] | null | undefined, color: number, y: number) => {
+      const drawOutline = (corners: [number, number][] | null | undefined, color: number, y: number, opacity = 0.72) => {
         if (!corners || corners.length < 3) return;
         const pts = [...corners, corners[0]].map(([x, cy]) => apolloToThree(x, cy, y));
         rt.overlayGroup.add(
           new THREE.Line(
             new THREE.BufferGeometry().setFromPoints(pts),
-            new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 }),
+            new THREE.LineBasicMaterial({ color, transparent: true, opacity }),
           ),
         );
       };
-      drawOutline(cg.ego_corners, 0x93f5ff, 0.09);
-      drawOutline(cg.planned_ego_corners, 0x5aa9ff, 0.085);
+      drawOutline(cg.ego_corners, 0x7dd3fc, 0.075, 0.65);
 
       const targetGeom =
         activeTargetId !== null ? cg.targets[String(activeTargetId)] : Object.values(cg.targets)[0];
       if (targetGeom?.computable) {
-        drawOutline(targetGeom.target_corners, 0xe2f665, 0.09);
+        const actualDist = targetGeom.actual_m ?? 99;
+        const bridgeColor =
+          actualDist <= 1.5 ? 0xff4d5e : actualDist <= 4.0 ? 0xf59e0b : 0x34d399;
+        drawOutline(targetGeom.target_corners, actualDist <= 1.5 ? 0xff6b7a : 0xfcd34d, 0.075, 0.78);
         if (targetGeom.actual_line) {
           const [[ax, ay], [bx, by]] = targetGeom.actual_line;
           const calRibbon = buildRibbonGeometry(
@@ -1196,8 +1387,8 @@ export function PersistentApolloStage({
               { x: ax, y: ay },
               { x: bx, y: by },
             ],
-            0.18,
             0.22,
+            0.12,
             false,
           );
           if (calRibbon) {
@@ -1205,11 +1396,22 @@ export function PersistentApolloStage({
               new THREE.Mesh(
                 calRibbon,
                 new THREE.MeshBasicMaterial({
-                  color: 0xd9f965,
+                  color: bridgeColor,
                   side: THREE.DoubleSide,
                 }),
               ),
             );
+          }
+          for (const [ex, ey] of [
+            [ax, ay],
+            [bx, by],
+          ] as const) {
+            const cap = new THREE.Mesh(
+              new THREE.SphereGeometry(0.18, 10, 10),
+              new THREE.MeshBasicMaterial({ color: bridgeColor }),
+            );
+            cap.position.copy(apolloToThree(ex, ey, 0.16));
+            rt.overlayGroup.add(cap);
           }
         }
       }
@@ -1367,43 +1569,61 @@ export function PersistentApolloStage({
           vis.root.position.copy(pos);
           vis.root.rotation.y = obs.heading;
 
-          const h =
-            obs.type === "PEDESTRIAN"
-              ? 1.72
-              : obs.length > 6.5
-                ? 2.55
-                : 1.52;
-          vis.body.scale.set(obs.length, h * 0.56, obs.width);
-          vis.body.position.y = h * 0.28 + 0.12;
-          vis.edges.scale.copy(vis.body.scale);
-          vis.edges.position.copy(vis.body.position);
+          const isPed = obs.type === "PEDESTRIAN";
+          const h = isPed ? 1.72 : obs.length > 6.5 ? 2.45 : 1.48;
+          vis.shadow.scale.set(obs.length, obs.width, 1);
 
-          vis.cabin.visible = obs.type !== "PEDESTRIAN";
+          vis.body.scale.set(obs.length, h * 0.44, obs.width);
+          vis.body.position.y = h * 0.22 + 0.18;
+
+          vis.cabin.visible = !isPed;
           vis.cabin.scale.set(obs.length, h, obs.width);
-          vis.cabin.position.set(-obs.length * 0.05, h * 0.68, 0);
+          vis.cabin.position.set(-obs.length * 0.06, h * 0.64, 0);
 
-          vis.nose.position.set(obs.length * 0.5 + 0.24, 0.45, 0);
+          vis.roof.visible = !isPed;
+          vis.roof.scale.set(obs.length, h, obs.width);
+          vis.roof.position.set(-obs.length * 0.07, h * 0.85, 0);
+
+          vis.headlights.visible = !isPed;
+          vis.headlights.scale.set(1, 1, obs.width);
+          vis.headlights.position.set(obs.length * 0.5, h * 0.34, 0);
+
+          vis.taillights.visible = !isPed;
+          vis.taillights.scale.set(1, 1, obs.width);
+          vis.taillights.position.set(-obs.length * 0.5, h * 0.36, 0);
+
+          const wxOff = obs.length * 0.3;
+          const wzOff = obs.width * 0.46;
+          const wheelOffsets: [number, number][] = [
+            [-wxOff, -wzOff],
+            [-wxOff, wzOff],
+            [wxOff, -wzOff],
+            [wxOff, wzOff],
+          ];
+          vis.wheels.forEach((w, wi) => {
+            w.visible = !isPed;
+            w.position.set(wheelOffsets[wi][0], 0.31, wheelOffsets[wi][1]);
+          });
 
           const isSelected = activeTargetId === obs.id;
           const moving = (obs.speed_mps ?? 0) >= 0.5;
           vis.body.material.color.setHex(
-            isSelected ? 0xd9ef5c : moving ? 0x3ba8bd : 0x708b90,
+            isSelected ? 0xf2b94b : moving ? 0x5b95b8 : 0x8299a6,
           );
-          vis.edges.material.color.setHex(
-            isSelected ? 0xf8ff9e : moving ? 0x8ef0ff : 0xb4ccc9,
+          vis.roof.material.color.setHex(
+            isSelected ? 0xf7d07a : moving ? 0x8bb8d2 : 0xa7bbc6,
           );
-          vis.ring.visible = isSelected;
-          const ringRadius = Math.max(obs.length, obs.width) * 0.72;
-          vis.ring.scale.set(ringRadius, ringRadius, 1);
+          vis.haloFrame.visible = isSelected;
+          vis.haloFrame.scale.set(obs.length, 1, obs.width);
 
           const speed = obs.speed_mps ?? 0;
-          if (speed >= 0.4) {
-            const vecLen = Math.min(8.5, Math.max(1.2, speed * 0.55));
+          if (speed >= 0.8) {
+            const vecLen = Math.min(7.5, Math.max(1.2, speed * 0.48));
             vis.speedShaft.visible = true;
             vis.speedHead.visible = true;
             vis.speedShaft.scale.set(vecLen, 1, 1);
-            vis.speedShaft.position.set(obs.length * 0.5 + vecLen * 0.5, 0.55, 0);
-            vis.speedHead.position.set(obs.length * 0.5 + vecLen + 0.25, 0.55, 0);
+            vis.speedShaft.position.set(obs.length * 0.5 + vecLen * 0.5 + 0.15, 0.09, 0);
+            vis.speedHead.position.set(obs.length * 0.5 + vecLen + 0.3, 0.09, 0);
           } else {
             vis.speedShaft.visible = false;
             vis.speedHead.visible = false;
@@ -1416,22 +1636,80 @@ export function PersistentApolloStage({
 
         rt.renderer.render(rt.scene, rt.camera);
 
-        // Project 3D anchor labels at ~20Hz so React overlay stays crisp without extra churn
+        // Project 3D anchor labels at ~20Hz with strict vehicle keep-out + non-overlapping side callouts!
         if (nowMs - lastLabelSync > 50) {
           lastLabelSync = nowMs;
-          const nextLabels: ProjectedLabel[] = [];
           const { width, height } = rt.size;
-          const projectPoint = (world: THREE.Vector3) => {
+          const padTop = activeScreen === "report" ? 38 : 74;
+          const padBottom = activeScreen === "report" ? 16 : 96;
+
+          const projectRaw = (world: THREE.Vector3) => {
             const p = world.clone().project(rt.camera);
             if (p.z < -1 || p.z > 1) return null;
-            const sx = (p.x * 0.5 + 0.5) * width;
-            const sy = (-p.y * 0.5 + 0.5) * height;
-            const padTop = activeScreen === "report" ? 36 : 20;
-            if (sx < 16 || sx > width - 16 || sy < padTop || sy > height - 20) return null;
-            return { sx, sy };
+            return {
+              sx: (p.x * 0.5 + 0.5) * width,
+              sy: (-p.y * 0.5 + 0.5) * height,
+            };
+          };
+
+          const projectPoint = (world: THREE.Vector3) => {
+            const pt = projectRaw(world);
+            if (!pt) return null;
+            if (pt.sx < 14 || pt.sx > width - 14 || pt.sy < 24 || pt.sy > height - 18) return null;
+            return pt;
+          };
+
+          // Build strict 2D screen keep-out rectangles around Ego & all visible vehicles so labels NEVER cover cars!
+          type ScreenBox = { x1: number; y1: number; x2: number; y2: number };
+          const keepOutRects: ScreenBox[] = [];
+          const addVehicleKeepOut = (
+            cx: number,
+            cy: number,
+            heading: number,
+            len: number,
+            wid: number,
+            hTop: number,
+            padPx: number,
+          ) => {
+            const cos = Math.cos(heading);
+            const sin = Math.sin(heading);
+            const hl = len * 0.5;
+            const hw = wid * 0.5;
+            let minX = Infinity;
+            let maxX = -Infinity;
+            let minY = Infinity;
+            let maxY = -Infinity;
+            for (const lx of [-hl, hl]) {
+              for (const ly of [-hw, hw]) {
+                const wx = cx + lx * cos - ly * sin;
+                const wy = cy + lx * sin + ly * cos;
+                for (const wz of [0, hTop]) {
+                  const pt = projectRaw(apolloToThree(wx, wy, wz));
+                  if (!pt) continue;
+                  minX = Math.min(minX, pt.sx);
+                  maxX = Math.max(maxX, pt.sx);
+                  minY = Math.min(minY, pt.sy);
+                  maxY = Math.max(maxY, pt.sy);
+                }
+              }
+            }
+            if (Number.isFinite(minX) && maxX > 0 && minX < width && maxY > 0 && minY < height) {
+              keepOutRects.push({
+                x1: minX - padPx,
+                y1: minY - padPx,
+                x2: maxX + padPx,
+                y2: maxY + padPx,
+              });
+            }
           };
 
           const egoRef = ego;
+          if (egoRef) {
+            const egoMidX = egoRef.x + Math.cos(egoRef.heading) * 1.35;
+            const egoMidY = egoRef.y + Math.sin(egoRef.heading) * 1.35;
+            addVehicleKeepOut(egoMidX, egoMidY, egoRef.heading, 4.9, 2.2, 1.55, 18);
+          }
+
           const sortedObs = obsList
             .slice()
             .sort((a, b) => {
@@ -1441,10 +1719,16 @@ export function PersistentApolloStage({
               const db = egoRef ? Math.hypot(b.x - egoRef.x, b.y - egoRef.y) : 0;
               return da - db;
             })
-            .slice(0, 8);
+            .slice(0, activeScreen === "report" ? 2 : 5);
 
           for (const obs of sortedObs) {
-            const anchor = projectPoint(apolloToThree(obs.x, obs.y, 2.05));
+            addVehicleKeepOut(obs.x, obs.y, obs.heading, obs.length, obs.width, 1.6, 16);
+          }
+
+          const candidates: ProjectedLabel[] = [];
+
+          for (const obs of sortedObs) {
+            const anchor = projectPoint(apolloToThree(obs.x, obs.y, 1.15));
             if (!anchor) continue;
             const dec = frame?.planning?.decisions.find(
               (d) => String(d.id) === String(obs.id) || d.object_name === String(obs.id),
@@ -1453,16 +1737,29 @@ export function PersistentApolloStage({
               obs.speed_mps != null && obs.speed_mps >= 0.15
                 ? `${obs.speed_mps.toFixed(1)} m/s`
                 : "静止";
-            nextLabels.push({
+            const primary = `#${obs.id} · ${speedText}`;
+            const secondary = decisionLabelZh(dec?.type || dec?.action);
+            const boxW = Math.min(200, Math.max(108, primary.length * 8 + (secondary ? secondary.length * 11 + 16 : 0) + 20));
+            const boxH = 30;
+            const preferRight = anchor.sx + 78 + boxW < width - 14;
+            const side: "left" | "right" = preferRight ? "right" : "left";
+            const initX = side === "right" ? anchor.sx + 78 : anchor.sx - 78 - boxW;
+            const initY = anchor.sy - boxH * 0.5;
+            candidates.push({
               key: `obs-${obs.id}`,
-              x: anchor.sx,
-              y: anchor.sy,
+              anchorX: anchor.sx,
+              anchorY: anchor.sy,
+              x: initX,
+              y: initY,
+              boxW,
+              boxH,
+              side,
               kind: "obstacle",
               obstacleId: obs.id,
               selected: obs.id === activeTargetId,
-              primary: `#${obs.id} · ${speedText}`,
-              secondary: dec ? dec.type || dec.action : undefined,
-              tone: obs.id === activeTargetId ? "lime" : "cyan",
+              primary,
+              secondary,
+              tone: obs.id === activeTargetId ? "amber" : "cyan",
             });
           }
 
@@ -1475,19 +1772,25 @@ export function PersistentApolloStage({
           ) {
             const mx = (forecastEval.forecastXY[0] + forecastEval.observedXY[0]) * 0.5;
             const my = (forecastEval.forecastXY[1] + forecastEval.observedXY[1]) * 0.5;
-            const mid = projectPoint(apolloToThree(mx, my, 1.4));
+            const mid = projectPoint(apolloToThree(mx, my, 0.9));
             if (mid) {
-              const seq =
-                "seq" in (activePrediction ?? {})
-                  ? (activePrediction as PinnedPrediction).seq
-                  : (activePrediction as Frame["predictions"][number] | null)?.pred_seq;
-              nextLabels.push({
+              const primary = `+${forecastHorizonS.toFixed(1)}s 预测偏差 ${forecastEval.errorM.toFixed(2)} m`;
+              const boxW = 158;
+              const boxH = 38;
+              const preferLeft = mid.sx - 76 - boxW > 14;
+              const side: "left" | "right" = preferLeft ? "left" : "right";
+              candidates.push({
                 key: "forecast-error",
-                x: mid.sx,
-                y: mid.sy,
+                anchorX: mid.sx,
+                anchorY: mid.sy,
+                x: side === "left" ? mid.sx - 76 - boxW : mid.sx + 76,
+                y: mid.sy - boxH * 0.5,
+                boxW,
+                boxH,
+                side,
                 kind: "error",
-                primary: `偏差 ${forecastEval.errorM.toFixed(2)} m`,
-                secondary: `预测 #${seq ?? "—"} (+${forecastHorizonS.toFixed(1)}s)`,
+                primary,
+                secondary: "橙线预测 vs 绿线实际",
                 tone: "coral",
               });
             }
@@ -1506,24 +1809,109 @@ export function PersistentApolloStage({
             targetCg.actual_m != null
           ) {
             const [[ax, ay], [bx, by]] = targetCg.actual_line;
-            const mid = projectPoint(apolloToThree((ax + bx) * 0.5, (ay + by) * 0.5, 0.9));
+            const mid = projectPoint(apolloToThree((ax + bx) * 0.5, (ay + by) * 0.5, 0.45));
             if (mid) {
-              nextLabels.push({
+              const closeDanger = targetCg.actual_m <= 1.0;
+              const primary = closeDanger
+                ? `两车实测车距 ${targetCg.actual_m.toFixed(2)} m · 极近`
+                : `两车实测车距 ${targetCg.actual_m.toFixed(2)} m`;
+              const secondary =
+                targetCg.planned_m != null
+                  ? `规划预期车距 ${targetCg.planned_m.toFixed(2)} m`
+                  : undefined;
+              const boxW = closeDanger ? 172 : 148;
+              const boxH = secondary ? 44 : 30;
+              const preferLeft = mid.sx - 84 - boxW > 14;
+              const side: "left" | "right" = preferLeft ? "left" : "right";
+              candidates.push({
                 key: "clearance-caliper",
-                x: mid.sx,
-                y: mid.sy,
+                anchorX: mid.sx,
+                anchorY: mid.sy,
+                x: side === "left" ? mid.sx - 84 - boxW : mid.sx + 84,
+                y: mid.sy - boxH * 0.5,
+                boxW,
+                boxH,
+                side,
                 kind: "clearance",
-                primary: `实测净空 ${targetCg.actual_m.toFixed(2)} m`,
-                secondary:
-                  targetCg.planned_m != null
-                    ? `规划净空 ${targetCg.planned_m.toFixed(2)} m`
-                    : undefined,
-                tone: "emerald",
+                primary,
+                secondary,
+                tone: closeDanger ? "coral" : "emerald",
               });
             }
           }
 
-          setLabels(nextLabels);
+          // Iterative 2D collision avoidance: push labels strictly outside ALL vehicle keep-out boxes AND away from each other!
+          const clampLabel = (lbl: ProjectedLabel) => {
+            lbl.x = Math.max(12, Math.min(width - lbl.boxW - 12, lbl.x));
+            lbl.y = Math.max(padTop, Math.min(height - padBottom - lbl.boxH, lbl.y));
+          };
+          candidates.forEach(clampLabel);
+
+          for (let iter = 0; iter < 14; iter += 1) {
+            let moved = false;
+            // 1. Repel from every vehicle keep-out box (horizontally first to stay cleanly beside the road!)
+            for (const lbl of candidates) {
+              for (const box of keepOutRects) {
+                const ox = Math.min(lbl.x + lbl.boxW, box.x2) - Math.max(lbl.x, box.x1);
+                const oy = Math.min(lbl.y + lbl.boxH, box.y2) - Math.max(lbl.y, box.y1);
+                if (ox > 0 && oy > 0) {
+                  moved = true;
+                  const boxMidX = (box.x1 + box.x2) * 0.5;
+                  const lblMidX = lbl.x + lbl.boxW * 0.5;
+                  const pushRight = lblMidX >= boxMidX;
+                  const nextXRight = box.x2 + 12;
+                  const nextXLeft = box.x1 - lbl.boxW - 12;
+                  if (pushRight && nextXRight + lbl.boxW <= width - 12) {
+                    lbl.x = nextXRight;
+                    lbl.side = "right";
+                  } else if (!pushRight && nextXLeft >= 12) {
+                    lbl.x = nextXLeft;
+                    lbl.side = "left";
+                  } else if (nextXRight + lbl.boxW <= width - 12) {
+                    lbl.x = nextXRight;
+                    lbl.side = "right";
+                  } else if (nextXLeft >= 12) {
+                    lbl.x = nextXLeft;
+                    lbl.side = "left";
+                  } else {
+                    lbl.y += lbl.y < box.y1 ? -(oy + 8) : oy + 8;
+                  }
+                  clampLabel(lbl);
+                }
+              }
+            }
+            // 2. Repel overlapping labels from each other vertically with 10px breathing gap
+            for (let i = 0; i < candidates.length; i += 1) {
+              for (let j = i + 1; j < candidates.length; j += 1) {
+                const a = candidates[i];
+                const b = candidates[j];
+                const ox = Math.min(a.x + a.boxW + 8, b.x + b.boxW + 8) - Math.max(a.x, b.x);
+                const oy = Math.min(a.y + a.boxH + 8, b.y + b.boxH + 8) - Math.max(a.y, b.y);
+                if (ox > 0 && oy > 0) {
+                  moved = true;
+                  const shift = oy * 0.55 + 2;
+                  if (a.y <= b.y) {
+                    a.y -= shift;
+                    b.y += shift;
+                  } else {
+                    a.y += shift;
+                    b.y -= shift;
+                  }
+                  clampLabel(a);
+                  clampLabel(b);
+                }
+              }
+            }
+            if (!moved) break;
+          }
+
+          // Re-derive final attachment side relative to anchor for crisp leader line geometry
+          for (const lbl of candidates) {
+            const cx = lbl.x + lbl.boxW * 0.5;
+            lbl.side = cx >= lbl.anchorX ? "right" : "left";
+          }
+
+          setLabels(candidates);
         }
       }
       raf = window.requestAnimationFrame(renderFrame);
@@ -1599,7 +1987,7 @@ export function PersistentApolloStage({
     rt.raycaster.setFromCamera(ndc, rt.camera);
     const meshes: THREE.Object3D[] = [];
     rt.obstaclesMap.forEach((vis) => {
-      if (vis.root.visible) meshes.push(vis.body, vis.cabin, vis.nose);
+      if (vis.root.visible) meshes.push(vis.body, vis.cabin, vis.roof);
     });
     const hits = rt.raycaster.intersectObjects(meshes, false);
     if (hits.length > 0) {
@@ -1657,18 +2045,62 @@ export function PersistentApolloStage({
 
         {webglError && (
           <div className="apollo-3d-fallback" role="status">
-            当前浏览器环境未启用 WebGL，请查看右侧二维净空卡尺与时序图表。
+            当前浏览器环境未启用 WebGL，请查看右侧二维车距图与时序曲线。
           </div>
         )}
 
-        {/* Projected 3D Interactive Callouts */}
+        {!webglError && (!env || env.scene_id !== sceneId || !frame || renderedSceneId !== sceneId) && (
+          <div className="apollo-3d-loading" role="status" aria-live="polite">
+            <Loader2 size={26} className="spin" aria-hidden="true" />
+            <strong>正在加载三维场景与道路数据…</strong>
+            <span>正在读取高精地图、自车轨迹与周边障碍物运动，请稍候</span>
+          </div>
+        )}
+
+        {/* SVG Hairline Leader Lines connecting 3D anchors to side-offset callouts (zero vehicle occlusion!) */}
+        <svg className="apollo-3d-leaders" aria-hidden="true">
+          {labels.map((lbl) => {
+            const stroke =
+              lbl.tone === "coral"
+                ? "#ff6b7a"
+                : lbl.tone === "amber" || lbl.tone === "lime"
+                  ? "#f7c948"
+                  : lbl.tone === "emerald"
+                    ? "#34d399"
+                    : "#67e8f9";
+            const edgeX = lbl.side === "right" ? lbl.x : lbl.x + lbl.boxW;
+            const midY = lbl.y + lbl.boxH * 0.5;
+            const elbowX = lbl.side === "right" ? edgeX - 14 : edgeX + 14;
+            return (
+              <g key={`lead-${lbl.key}`}>
+                <polyline
+                  points={`${lbl.anchorX.toFixed(1)},${lbl.anchorY.toFixed(1)} ${elbowX.toFixed(1)},${midY.toFixed(1)} ${edgeX.toFixed(1)},${midY.toFixed(1)}`}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth={1.35}
+                  strokeOpacity={0.85}
+                />
+                <circle
+                  cx={lbl.anchorX}
+                  cy={lbl.anchorY}
+                  r={3.4}
+                  fill={stroke}
+                  stroke="#08131a"
+                  strokeWidth={1.2}
+                />
+              </g>
+            );
+          })}
+        </svg>
+
+        {/* Projected 3D Non-Overlapping Side-Offset Callouts */}
         <div className="apollo-3d-labels">
           {labels.map((lbl) =>
             lbl.kind === "obstacle" ? (
               <button
                 key={lbl.key}
                 type="button"
-                className={`apollo-3d-tag apollo-3d-tag--${lbl.tone ?? "cyan"} ${lbl.selected ? "is-selected" : ""}`}
+                className={`apollo-3d-tag apollo-3d-tag--side apollo-3d-tag--${lbl.tone ?? "cyan"} ${lbl.selected ? "is-selected" : ""}`}
                 style={{ left: `${lbl.x}px`, top: `${lbl.y}px` }}
                 onClick={() => lbl.obstacleId != null && onSelectTarget(lbl.obstacleId)}
               >
@@ -1678,7 +2110,7 @@ export function PersistentApolloStage({
             ) : (
               <div
                 key={lbl.key}
-                className={`apollo-3d-callout apollo-3d-callout--${lbl.tone ?? "coral"}`}
+                className={`apollo-3d-callout apollo-3d-callout--side apollo-3d-callout--${lbl.tone ?? "coral"}`}
                 style={{ left: `${lbl.x}px`, top: `${lbl.y}px` }}
               >
                 <strong>{lbl.primary}</strong>
@@ -1688,14 +2120,26 @@ export function PersistentApolloStage({
           )}
         </div>
 
-        {/* Top-left Environment & Map Provenance Pill */}
+        {/* Top-left Environment, Legend & Camera Toolbar */}
         <div className="apollo-3d-hud-top">
-          <span className="apollo-3d-badge">
-            <Compass size={12} aria-hidden="true" />
-            {env?.map.available
-              ? `高精地图 · ${env.map.label} (${env.map.lanes.length} 车道)`
-              : "局部三维尺度重建 · 10m 网格参照"}
-          </span>
+          <div className="apollo-3d-hud-left-stack">
+            <span className="apollo-3d-badge">
+              <Compass size={12} aria-hidden="true" />
+              {!env
+                ? "正在加载道路与高精地图数据…"
+                : env.map.available
+                  ? `高精地图 · ${env.map.label} (${env.map.lanes.length} 车道)`
+                  : "无高精地图 · 局部 10 米网格视图"}
+            </span>
+            {!compact && (
+              <div className="apollo-3d-legend" aria-label="三维轨迹图例">
+                <span><i style={{ background: "#38bdf8" }} />自车规划</span>
+                <span><i style={{ background: "#f59e0b" }} />目标预测</span>
+                <span><i style={{ background: "#34d399" }} />实际轨迹</span>
+                <span><i style={{ background: "#ff5a5f" }} />偏差 / 近距警示</span>
+              </div>
+            )}
+          </div>
 
           {!compact && (
             <div className="apollo-3d-cam-bar" role="group" aria-label="三维摄像机视角">
@@ -1742,10 +2186,10 @@ export function PersistentApolloStage({
                     {(
                       [
                         ["egoHistory", "自车历史轨迹", "#6ea8ff"],
-                        ["egoPlanned", "自车未来规划", "#3fd4f7"],
-                        ["targetPredicted", "目标预测轨迹", "#ffb347"],
-                        ["targetObserved", "事后实测轨迹", "#4ee6b8"],
-                        ["bodyClearance", "车身净空卡尺", "#d9f965"],
+                        ["egoPlanned", "自车未来规划", "#38bdf8"],
+                        ["targetPredicted", "目标预测轨迹", "#f59e0b"],
+                        ["targetObserved", "事后实际轨迹", "#34d399"],
+                        ["bodyClearance", "两车车距标尺", "#ff5a5f"],
                       ] as const
                     ).map(([key, text, color]) => (
                       <label key={key}>
@@ -1863,8 +2307,8 @@ export function PersistentApolloStage({
                 {frame?.clearance_geometry && (
                   <span>
                     {frame.clearance_geometry.targets[String(activeTargetId)]?.computable
-                      ? `车身净空：${fmt(frame.clearance_geometry.targets[String(activeTargetId)]?.actual_m, 2)} m`
-                      : `净空不可计算：${frame.clearance_geometry.targets[String(activeTargetId)]?.reason ?? frame.clearance_geometry.reason ?? "缺几何"}`}
+                      ? `两车实测车距：${fmt(frame.clearance_geometry.targets[String(activeTargetId)]?.actual_m, 2)} m`
+                      : `车距暂不可算：${frame.clearance_geometry.targets[String(activeTargetId)]?.reason ?? frame.clearance_geometry.reason ?? "缺车体尺寸"}`}
                   </span>
                   )}
                 </div>

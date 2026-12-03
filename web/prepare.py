@@ -68,11 +68,26 @@ def prepare(upstream: Path, output: Path) -> None:
     ):
         insert(app, target, "export " + target)
 
-    # 3. Extend SceneManifestEntry and sceneDisplayName for unified 22-scene catalog (preserving scene-labels.test.ts)
+    # 2b. Allow ProductRoot to customize the hero CTA label ("进入工作台") while keeping upstream App.test.ts defaults intact!
+    insert(
+        app,
+        "  restoreScrollTop?: number | null;\n};",
+        "  restoreScrollTop?: number | null;\n  ctaLabel?: string;\n};",
+    )
+    insert(
+        app,
+        "  restoreScrollTop = null,\n}: ProjectSiteProps)",
+        '  restoreScrollTop = null,\n  ctaLabel = "进入效果展示",\n}: ProjectSiteProps)',
+    )
+    insert(
+        app,
+        '<button className="primary-cta" type="button" onClick={onOpenDemo}>进入效果展示 <ArrowDownRight size={18} /></button>',
+        '<button className="primary-cta" type="button" onClick={onOpenDemo}>{ctaLabel} <ArrowDownRight size={18} /></button>',
+    )
     insert(
         output / "src/cockpit/types.ts",
         "  riskEventsFile?: string;\n};",
-        '  riskEventsFile?: string;\n  apolloLabel?: string;\n  subtitle?: string;\n  sourceKind?: "nuscenes" | "apollo";\n  category?: "real_road" | "sim_fault" | "user_import";\n};',
+        '  riskEventsFile?: string;\n  apolloLabel?: string;\n  subtitle?: string;\n  durationS?: number | null;\n  reportCount?: number;\n  sourceKind?: "nuscenes" | "apollo";\n  category?: "real_road" | "sim_fault" | "user_import";\n};',
     )
     insert(
         output / "src/cockpit/scene-labels.ts",
@@ -98,7 +113,7 @@ def prepare(upstream: Path, output: Path) -> None:
         '{navCenter}<div className="cockpit-nav__actions">{extraActions}',
     )
 
-    # 5. Extend SceneEntryScreen with optional filter/upload toolbar, caption subtitle, and scene item preview badge
+    # 5. Extend SceneEntryScreen with optional filter/upload toolbar, caption subtitle, heading override, and scene item preview badge
     entry = output / "src/cockpit/SceneEntryScreen.tsx"
     insert(
         entry,
@@ -108,17 +123,35 @@ def prepare(upstream: Path, output: Path) -> None:
     insert(
         entry,
         "  onSceneSelect: (sceneKey: string) => void;\n};",
-        "  onSceneSelect: (sceneKey: string) => void;\n  captionSubtitle?: string;\n  railToolbar?: ReactNode;\n  renderSceneBadge?: (scene: SceneManifestEntry) => ReactNode;\n};",
+        "  onSceneSelect: (sceneKey: string) => void;\n  heading?: { index: string; line1: string; line2: string };\n  captionSubtitle?: string;\n  railToolbar?: ReactNode;\n  renderSceneBadge?: (scene: SceneManifestEntry) => ReactNode;\n};",
     )
     insert(
         entry,
         "  onSceneSelect,\n}: SceneEntryScreenProps)",
-        "  onSceneSelect,\n  captionSubtitle,\n  railToolbar,\n  renderSceneBadge,\n}: SceneEntryScreenProps)",
+        "  onSceneSelect,\n  heading,\n  captionSubtitle,\n  railToolbar,\n  renderSceneBadge,\n}: SceneEntryScreenProps)",
+    )
+    insert(
+        entry,
+        """          <TextReveal tag="p" className="cockpit-screen__index" enabled={motionReady}>01 / 场景入口</TextReveal>
+          <LineReveal tag="h1" label="选择一段真实路况，开始证据回放" enabled={motionReady} lines={[
+            <>选择一段真实路况，</>,
+            <em>开始证据回放</em>,
+          ]} />""",
+        """          <TextReveal tag="p" className="cockpit-screen__index" enabled={motionReady}>{heading?.index ?? "01 / 场景入口"}</TextReveal>
+          <LineReveal tag="h1" label={heading ? `${heading.line1}${heading.line2}` : "选择一段真实路况，开始证据回放"} enabled={motionReady} lines={[
+            <>{heading?.line1 ?? "选择一段真实路况，"}</>,
+            <em>{heading?.line2 ?? "开始证据回放"}</em>,
+          ]} />""",
     )
     insert(
         entry,
         "          <div className=\"cockpit-video-caption\" aria-hidden=\"true\">\n            <strong>{sceneDisplayName(scenes.find((scene) => scene.id === selectedSceneKey) ?? scenes[0])}</strong>\n          </div>",
         '          <div className="cockpit-video-caption" aria-hidden="true">\n            <div>\n              <strong>{sceneDisplayName(scenes.find((scene) => scene.id === selectedSceneKey) ?? scenes[0])}</strong>\n              {captionSubtitle ? <p className="cockpit-video-caption__sub">{captionSubtitle}</p> : null}\n            </div>\n          </div>',
+    )
+    insert(
+        entry,
+        '<div className="scene-rail cockpit-glass-panel" aria-label="可选场景">',
+        '<div className="scene-rail cockpit-glass-panel" aria-label="可选场景" data-cockpit-wheel-trap="">',
     )
     insert(
         entry,
@@ -131,17 +164,22 @@ def prepare(upstream: Path, output: Path) -> None:
         "                {renderSceneBadge ? (\n                  <span className=\"scene-rail__item-rich\">\n                    <strong>{sceneDisplayName(scene)}</strong>\n                    {renderSceneBadge(scene)}\n                  </span>\n                ) : (\n                  <strong>{sceneDisplayName(scene)}</strong>\n                )}\n                <Play size={13} fill=\"currentColor\" aria-hidden=\"true\" />",
     )
 
-    # 6. Extend LiveAnalysisScreen & GlobalDiagnosisScreen with dynamic stage label & unified timeline footer
+    # 6. Extend LiveAnalysisScreen & GlobalDiagnosisScreen with dynamic stage label, optional heading override & unified timeline footer
     live = output / "src/cockpit/LiveAnalysisScreen.tsx"
     insert(
         live,
         "  onSceneSelect: (sceneKey: string) => void;\n};",
-        "  onSceneSelect: (sceneKey: string) => void;\n  stageLabel?: { title: string; badge: string };\n  stageFooter?: ReactNode;\n};",
+        "  onSceneSelect: (sceneKey: string) => void;\n  heading?: { index: string; line1: string; line2: string };\n  stageLabel?: { title: string; badge: string };\n  stageFooter?: ReactNode;\n};",
     )
     insert(
         live,
         "  onSceneSelect,\n}: LiveAnalysisScreenProps)",
-        "  onSceneSelect,\n  stageLabel,\n  stageFooter,\n}: LiveAnalysisScreenProps)",
+        "  onSceneSelect,\n  heading,\n  stageLabel,\n  stageFooter,\n}: LiveAnalysisScreenProps)",
+    )
+    insert(
+        live,
+        '        <div><TextReveal tag="p" className="cockpit-screen__index" enabled={motionReady}>02 / 实时解析</TextReveal><LineReveal tag="h2" label="多模态证据，逐帧同步" enabled={motionReady} lines={[<>多模态证据，<em>逐帧同步</em></>]} /></div>',
+        '        <div><TextReveal tag="p" className="cockpit-screen__index" enabled={motionReady}>{heading?.index ?? "02 / 实时解析"}</TextReveal><LineReveal tag="h2" label={heading ? `${heading.line1}${heading.line2}` : "多模态证据，逐帧同步"} enabled={motionReady} lines={[<>{heading?.line1 ?? "多模态证据，"}<em>{heading?.line2 ?? "逐帧同步"}</em></>]} /></div>',
     )
     insert(
         live,
@@ -153,17 +191,32 @@ def prepare(upstream: Path, output: Path) -> None:
         '<div ref={videoSlotRef} className="cockpit-video-slot cockpit-video-slot--analysis" />',
         '<div ref={videoSlotRef} className={`cockpit-video-slot cockpit-video-slot--analysis ${stageFooter ? "has-stage-footer" : ""}`} />{stageFooter}',
     )
+    insert(
+        live,
+        '<div ref={evidenceSlotRef} className="cockpit-evidence-stack cockpit-persistent-evidence-slot" />',
+        '<div ref={evidenceSlotRef} className="cockpit-evidence-stack cockpit-persistent-evidence-slot" data-cockpit-wheel-trap="" />',
+    )
+    insert(
+        live,
+        '<aside className="cockpit-monitor cockpit-glass-panel" aria-label="实时监测">',
+        '<aside className="cockpit-monitor cockpit-glass-panel" aria-label="实时监测" data-lenis-prevent-wheel="" data-cockpit-wheel-trap="">',
+    )
 
     diag = output / "src/cockpit/GlobalDiagnosisScreen.tsx"
     insert(
         diag,
         "  diagnosisSlot: ReactNode;\n};",
-        "  diagnosisSlot: ReactNode;\n  stageLabel?: { title: string; badge: string };\n  stageFooter?: ReactNode;\n};",
+        "  diagnosisSlot: ReactNode;\n  heading?: { index: string; line1: string; line2: string };\n  stageLabel?: { title: string; badge: string };\n  stageFooter?: ReactNode;\n};",
     )
     insert(
         diag,
         "  diagnosisSlot,\n}: GlobalDiagnosisScreenProps)",
-        "  diagnosisSlot,\n  stageLabel,\n  stageFooter,\n}: GlobalDiagnosisScreenProps)",
+        "  diagnosisSlot,\n  heading,\n  stageLabel,\n  stageFooter,\n}: GlobalDiagnosisScreenProps)",
+    )
+    insert(
+        diag,
+        '        <div><TextReveal tag="p" className="cockpit-screen__index" enabled={motionReady}>03 / 全域诊断</TextReveal><LineReveal tag="h2" label="从关键帧，追溯完整因果链" enabled={motionReady} lines={[<>从关键帧，<em>追溯完整因果链</em></>]} /></div>',
+        '        <div><TextReveal tag="p" className="cockpit-screen__index" enabled={motionReady}>{heading?.index ?? "03 / 全域诊断"}</TextReveal><LineReveal tag="h2" label={heading ? `${heading.line1}${heading.line2}` : "从关键帧，追溯完整因果链"} enabled={motionReady} lines={[<>{heading?.line1 ?? "从关键帧，"}<em>{heading?.line2 ?? "追溯完整因果链"}</em></>]} /></div>',
     )
     insert(
         diag,
@@ -174,6 +227,52 @@ def prepare(upstream: Path, output: Path) -> None:
         diag,
         '<div ref={videoSlotRef} className="cockpit-video-slot cockpit-video-slot--diagnosis" />',
         '<div ref={videoSlotRef} className={`cockpit-video-slot cockpit-video-slot--diagnosis ${stageFooter ? "has-stage-footer" : ""}`} />{stageFooter}',
+    )
+    insert(
+        diag,
+        '<div className="cockpit-diagnosis__action cockpit-glass-panel" aria-label="诊断任务">{active ? diagnosisSlot : null}</div>',
+        '<div className="cockpit-diagnosis__action cockpit-glass-panel" aria-label="诊断任务" data-lenis-prevent-wheel="" data-cockpit-wheel-trap="">{active ? diagnosisSlot : null}</div>',
+    )
+
+    # 6b. Bulletproof inner-panel wheel trap so scrolling inside 01/02/03 panels NEVER chains out and snaps to 03/04
+    scroll_hook = output / "src/cockpit/useCockpitScroll.ts"
+    insert(
+        scroll_hook,
+        "function excludedWheelTarget(event: WheelEvent, root: HTMLElement) {",
+        """function trapInnerPanelWheel(event: WheelEvent, root: HTMLElement) {
+  const target = event.target instanceof Element ? event.target : null;
+  const trap = target?.closest<HTMLElement>("[data-cockpit-wheel-trap]");
+  if (!trap || !root.contains(trap)) return false;
+  let node: HTMLElement | null = target instanceof HTMLElement ? target : target?.parentElement ?? null;
+  while (node && (node === trap || trap.contains(node))) {
+    const style = window.getComputedStyle(node);
+    const scrollableY = style.overflowY === "auto" || style.overflowY === "scroll";
+    const maxScroll = node.scrollHeight - node.clientHeight;
+    if (scrollableY && maxScroll > 1) {
+      const canScroll = event.deltaY > 0 ? node.scrollTop < maxScroll - 1 : node.scrollTop > 1;
+      if (canScroll) return true;
+    }
+    if (node === trap) break;
+    node = node.parentElement;
+  }
+  if (event.cancelable) event.preventDefault();
+  return true;
+}
+
+function excludedWheelTarget(event: WheelEvent, root: HTMLElement) {""",
+    )
+    insert(
+        scroll_hook,
+        """      if (
+        event.defaultPrevented || !event.cancelable || !vertical || modified ||
+        excludedWheelTarget(event, root) || ownsWheelGesture(event, root)
+      ) return;""",
+        """      if (event.defaultPrevented || !vertical || modified) return;
+      if (trapInnerPanelWheel(event, root)) return;
+      if (
+        !event.cancelable ||
+        excludedWheelTarget(event, root) || ownsWheelGesture(event, root)
+      ) return;""",
     )
 
     # 7. Extend ReportScreen with optional top actions, provenance slot, and evidence selection callback
@@ -218,6 +317,9 @@ def prepare(upstream: Path, output: Path) -> None:
         """  onScreenChange?: (screen: CockpitScreen) => void;
   navCenter?: ReactNode;
   navExtraActions?: ReactNode;
+  entryHeading?: { index: string; line1: string; line2: string };
+  liveHeading?: { index: string; line1: string; line2: string };
+  diagnosisHeading?: { index: string; line1: string; line2: string };
   entryCaptionSubtitle?: string;
   entryRailToolbar?: ReactNode;
   renderSceneBadge?: (scene: SceneManifestEntry) => ReactNode;
@@ -243,6 +345,9 @@ def prepare(upstream: Path, output: Path) -> None:
         """  onScreenChange,
   navCenter,
   navExtraActions,
+  entryHeading,
+  liveHeading,
+  diagnosisHeading,
   entryCaptionSubtitle,
   entryRailToolbar,
   renderSceneBadge,
@@ -305,17 +410,17 @@ def prepare(upstream: Path, output: Path) -> None:
     insert(
         exp,
         "        videoSlotRef={entryVideoSlotRef}\n        onSceneSelect={onSceneSelect}\n      />",
-        "        videoSlotRef={entryVideoSlotRef}\n        onSceneSelect={onSceneSelect}\n        captionSubtitle={entryCaptionSubtitle}\n        railToolbar={entryRailToolbar}\n        renderSceneBadge={renderSceneBadge}\n      />",
+        "        videoSlotRef={entryVideoSlotRef}\n        onSceneSelect={onSceneSelect}\n        heading={entryHeading}\n        captionSubtitle={entryCaptionSubtitle}\n        railToolbar={entryRailToolbar}\n        renderSceneBadge={renderSceneBadge}\n      />",
     )
     insert(
         exp,
         "        historySlot={historySlot}\n        onSceneSelect={onSceneSelect}\n      />",
-        "        historySlot={historySlot}\n        onSceneSelect={onSceneSelect}\n        stageLabel={liveStageLabel}\n        stageFooter={liveStageFooter}\n      />",
+        "        historySlot={historySlot}\n        onSceneSelect={onSceneSelect}\n        heading={liveHeading}\n        stageLabel={liveStageLabel}\n        stageFooter={liveStageFooter}\n      />",
     )
     insert(
         exp,
         "        diagnosisSlot={diagnosisSlot}\n      />",
-        "        diagnosisSlot={diagnosisSlot}\n        stageLabel={diagnosisStageLabel}\n        stageFooter={diagnosisStageFooter}\n      />",
+        "        diagnosisSlot={diagnosisSlot}\n        heading={diagnosisHeading}\n        stageLabel={diagnosisStageLabel}\n        stageFooter={diagnosisStageFooter}\n      />",
     )
     insert(
         exp,

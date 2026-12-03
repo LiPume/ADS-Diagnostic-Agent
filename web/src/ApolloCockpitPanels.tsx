@@ -2,39 +2,109 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
+  Bot,
+  CheckCircle2,
   Clock3,
   Code2,
+  Cpu,
   Download,
   ExternalLink,
   History as HistoryIcon,
+  Loader2,
+  MapPin,
   Pin,
   PinOff,
   RotateCcw,
   ScanSearch,
+  Settings,
+  ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
+  Wrench,
   X,
+  XCircle,
 } from "lucide-react";
 import { ClearanceFootprintView, TelemetryChart, type Series } from "./Plots";
-import { EvidenceChainGraph, type ModuleNodeId } from "./EvidenceChainGraph";
+import { humanizeReportText } from "./reportAdapter";
 import type { EventModuleFilter } from "./UnifiedTimeline";
 import {
   evaluateForecastAtHorizon,
   fmt,
+  request,
+  scenePath,
   url,
   type Analysis,
   type Event,
   type Frame,
   type HistoricalHintRun,
   type Job,
+  type ModelConfigSnapshot,
   type N,
   type PinnedPrediction,
   type Report,
   type Scene,
 } from "./data";
 
-export type ApolloModuleTab = "prediction" | "planning" | "control" | "receipts";
+export type ApolloModuleTab = "prediction" | "planning" | "control";
 export type ApolloChartTab = "pred_error" | "clearance" | "speed" | "caliper";
+
+export const MODULE_DISPLAY_ZH: Record<string, string> = {
+  Prediction: "预测模块",
+  Planning: "规划模块",
+  Control: "控制模块",
+  Perception: "感知模块",
+  Localization: "定位模块",
+  STL: "安全规约",
+};
+
+export function moduleToZh(mod: string | null | undefined): string {
+  if (!mod) return "待进一步确认";
+  return MODULE_DISPLAY_ZH[mod] ?? mod;
+}
+
+const DECISION_ZH: Record<string, string> = {
+  LEFT_NUDGE: "向左绕障",
+  RIGHT_NUDGE: "向右绕障",
+  STOP: "停车避让",
+  YIELD: "减速让行",
+  FOLLOW: "跟车行驶",
+  OVERTAKE: "加速超车",
+  IGNORE: "忽略目标",
+  SIDE_PASS: "侧向绕行",
+};
+
+function decisionToZh(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const up = raw.trim().toUpperCase();
+  for (const [k, zh] of Object.entries(DECISION_ZH)) {
+    if (up.includes(k)) return zh;
+  }
+  return raw;
+}
+
+function statusToZh(raw: string | null | undefined): string {
+  if (!raw) return "暂无数据";
+  const up = raw.trim().toUpperCase();
+  if (up === "OK") return "运行正常";
+  if (up.includes("PLANNING_ERROR")) return "规划失败";
+  if (up.includes("CONTROL")) return "控制异常";
+  if (up.includes("ERROR")) return "状态异常";
+  return raw;
+}
+
+const TOOL_NAME_ZH: Record<string, string> = {
+  trace_consumption_chain: "核验跨模块数据传递链",
+  get_speed_alignment_snapshot: "比对规划、控制与实测车速",
+  get_obstacle_forecast_detail: "检查目标预测轨迹与实测偏差",
+  inspect_module_window: "核查模块时间窗输出",
+  run_diagnostic_skill: "执行专项模块核验",
+  submit_final_diagnosis: "汇总并提交最终诊断结论",
+};
+
+function toolNameToZh(name: string): string {
+  return TOOL_NAME_ZH[name] ?? name;
+}
 
 const CHART_SERIES: Record<Exclude<ApolloChartTab, "caliper">, { unit: string; series: Series[] }> = {
   pred_error: {
@@ -47,8 +117,8 @@ const CHART_SERIES: Record<Exclude<ApolloChartTab, "caliper">, { unit: string; s
   clearance: {
     unit: "m",
     series: [
-      { key: "clearance_m", name: "实测净空", color: "#4ade80" },
-      { key: "plan_clearance_m", name: "规划净空", color: "#60a5fa", dashed: true },
+      { key: "clearance_m", name: "两车实测车距", color: "#34d399" },
+      { key: "plan_clearance_m", name: "规划预期车距", color: "#60a5fa", dashed: true },
       { key: "predicted_clearance_m", name: "规划对预测", color: "#facc15", dashed: true },
     ],
   },
@@ -62,9 +132,24 @@ const CHART_SERIES: Record<Exclude<ApolloChartTab, "caliper">, { unit: string; s
   },
 };
 
+const SKILL_STATUS_LABELS: Record<string, { text: string; tone: "err" | "ok" | "muted" }> = {
+  anomalous: { text: "检测到异常", tone: "err" },
+  passed: { text: "通过", tone: "ok" },
+  normal: { text: "正常", tone: "ok" },
+  not_applicable: { text: "不适用", tone: "muted" },
+  insufficient_data: { text: "数据不足", tone: "muted" },
+};
+
+const STL_STATUS_LABELS: Record<string, { text: string; tone: "err" | "ok" | "muted" }> = {
+  violated: { text: "违反", tone: "err" },
+  satisfied: { text: "通过", tone: "ok" },
+  not_applicable: { text: "不适用", tone: "muted" },
+};
+
 export function ApolloModuleEvidencePanel({
   scene,
   frame,
+  frameLoading = false,
   analysis,
   selectedTargetId,
   onSelectTarget,
@@ -78,9 +163,11 @@ export function ApolloModuleEvidencePanel({
   onSelectModeIdx,
   onSeek,
   onOpenRawModal,
+  onSceneAssetsUpdated,
 }: {
   scene?: Scene;
   frame?: Frame;
+  frameLoading?: boolean;
   analysis?: Analysis;
   selectedTargetId: N;
   onSelectTarget: (id: N) => void;
@@ -94,7 +181,16 @@ export function ApolloModuleEvidencePanel({
   onSelectModeIdx: (idx: number) => void;
   onSeek: (t: number) => void;
   onOpenRawModal: (initialKind?: string) => void;
+  onSceneAssetsUpdated?: () => void;
 }) {
+  const [assetOpen, setAssetOpen] = useState(false);
+  const [egoLen, setEgoLen] = useState("4.70");
+  const [egoWid, setEgoWid] = useState("2.06");
+  const [egoOff, setEgoOff] = useState("1.35");
+  const [assetMsg, setAssetMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const [assetBusy, setAssetBusy] = useState(false);
+  const mapFileRef = useRef<HTMLInputElement | null>(null);
+
   const focusedTarget = selectedTargetId ?? analysis?.target_id ?? scene?.targets?.[0] ?? null;
   const activePred = useMemo(() => {
     if (pinnedPrediction && (focusedTarget === null || pinnedPrediction.targetId === focusedTarget)) {
@@ -119,17 +215,58 @@ export function ApolloModuleEvidencePanel({
           d.object_name === String(focusedTarget)),
     ) ?? [];
 
-  const chainNode: ModuleNodeId =
-    moduleTab === "planning"
-      ? "Planning"
-      : moduleTab === "control"
-        ? "Control"
-        : "Prediction";
+  const showAssetButton = Boolean(
+    scene && (scene.category === "user_import" || !scene.has_map || !frame?.clearance_geometry?.computable),
+  );
+
+  async function handleUploadMap(file: File) {
+    if (!scene) return;
+    setAssetBusy(true);
+    setAssetMsg(null);
+    try {
+      const text = await file.text();
+      await request(scenePath(scene.id) + "/map", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: text,
+      });
+      setAssetMsg({ tone: "ok", text: `已载入地图 ${file.name}` });
+      onSceneAssetsUpdated?.();
+    } catch (err) {
+      setAssetMsg({ tone: "err", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setAssetBusy(false);
+    }
+  }
+
+  async function handleSaveGeometry(e: React.FormEvent) {
+    e.preventDefault();
+    if (!scene) return;
+    setAssetBusy(true);
+    setAssetMsg(null);
+    try {
+      await request(scenePath(scene.id) + "/geometry", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          length_m: Number(egoLen),
+          width_m: Number(egoWid),
+          rear_axle_offset_m: Number(egoOff),
+        }),
+      });
+      setAssetMsg({ tone: "ok", text: "自车尺寸已更新，两车车距计算已激活" });
+      onSceneAssetsUpdated?.();
+    } catch (err) {
+      setAssetMsg({ tone: "err", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setAssetBusy(false);
+    }
+  }
 
   return (
     <div className="cockpit-lidar-slot apollo-evidence-card">
       <div className="panel-title apollo-panel-title">
-        <span>模块与目标证据分析</span>
+        <span>模块实时数据</span>
         <div className="apollo-panel-title__right">
           <label className="apollo-target-picker">
             <span>目标</span>
@@ -143,29 +280,92 @@ export function ApolloModuleEvidencePanel({
               <option value="">自动 ({analysis?.target_id ?? "无"})</option>
               {scene?.targets?.map((id) => (
                 <option key={id} value={id}>
-                  #{id}
+                  目标 {id}
                 </option>
               ))}
             </select>
           </label>
+          {showAssetButton && (
+            <button
+              type="button"
+              className={`apollo-raw-trigger ${assetOpen ? "is-active" : ""}`}
+              onClick={() => {
+                setAssetOpen((v) => !v);
+                setAssetMsg(null);
+              }}
+              title="为当前日志补充高精地图或自车外形参数"
+            >
+              <MapPin size={13} aria-hidden="true" />
+              地图 / 车体
+            </button>
+          )}
           <button
             type="button"
             className="apollo-raw-trigger"
-            onClick={() => onOpenRawModal(moduleTab === "receipts" ? "consumed_planning" : moduleTab)}
+            onClick={() => onOpenRawModal(moduleTab)}
           >
-            <Code2 size={11} aria-hidden="true" />
-            详情与报文
+            <Code2 size={13} aria-hidden="true" />
+            原始报文
           </button>
         </div>
       </div>
 
-      <div className="apollo-module-tabs" role="tablist" aria-label="Apollo 模块分析入口">
+      {assetOpen && scene && (
+        <div className="dg-scene-asset-box">
+          <div className="dg-scene-asset-box__row">
+            <button
+              type="button"
+              className="dg-btn-secondary dg-btn-sm"
+              disabled={assetBusy}
+              onClick={() => mapFileRef.current?.click()}
+            >
+              <MapPin size={13} aria-hidden="true" />
+              上传 HD Map JSON
+            </button>
+            <input
+              ref={mapFileRef}
+              hidden
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleUploadMap(f);
+                e.target.value = "";
+              }}
+            />
+            <span className="dg-scene-asset-box__hint">
+              {scene.has_map ? `已载入：${scene.map_label ?? "高精地图"}` : "无地图不影响预测/规划/控制诊断"}
+            </span>
+          </div>
+          <form className="dg-scene-asset-box__geom" onSubmit={handleSaveGeometry}>
+            <label>
+              长(m)
+              <input type="number" step="0.01" value={egoLen} onChange={(e) => setEgoLen(e.target.value)} />
+            </label>
+            <label>
+              宽(m)
+              <input type="number" step="0.01" value={egoWid} onChange={(e) => setEgoWid(e.target.value)} />
+            </label>
+            <label>
+              后轴偏置
+              <input type="number" step="0.01" value={egoOff} onChange={(e) => setEgoOff(e.target.value)} />
+            </label>
+            <button type="submit" className="dg-btn-primary dg-btn-sm" disabled={assetBusy}>
+              保存车体
+            </button>
+          </form>
+          {assetMsg && (
+            <p className={`dg-inline-note dg-inline-note--${assetMsg.tone}`}>{assetMsg.text}</p>
+          )}
+        </div>
+      )}
+
+      <div className="apollo-module-tabs" role="tablist" aria-label="Apollo 模块数据切换">
         {(
           [
-            ["prediction", "Prediction 预测"],
-            ["planning", "Planning 规划"],
-            ["control", "Control 控制"],
-            ["receipts", "消费证据链"],
+            ["prediction", "预测"],
+            ["planning", "规划"],
+            ["control", "控制"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -181,40 +381,52 @@ export function ApolloModuleEvidencePanel({
         ))}
       </div>
 
-      <div className="apollo-module-body" data-cockpit-scroll-surface="">
+      <div className="apollo-module-body" data-lenis-prevent-wheel="">
         {moduleTab === "prediction" && (
           <div className="apollo-mod-pane">
+            {frameLoading && !frame ? (
+              <p className="apollo-pane-note">正在加载当前时刻的预测模块数据，请稍候…</p>
+            ) : null}
             <div className="apollo-kv-grid">
               <div>
-                <span>焦点目标观测车速</span>
-                <strong>{fmt(activeObj?.speed_mps)} m/s</strong>
-              </div>
-              <div>
-                <span>预测运动分类</span>
+                <span>目标实测车速</span>
                 <strong>
                   {(() => {
+                    const spd =
+                      activeObj?.speed_mps ??
+                      (activePred && "speed_mps" in activePred ? activePred.speed_mps : null);
+                    return spd != null ? `${fmt(spd)} m/s` : frameLoading ? "加载中…" : "— m/s";
+                  })()}
+                </strong>
+              </div>
+              <div>
+                <span>预测运动状态</span>
+                <strong>
+                  {(() => {
+                    if (frameLoading && !frame) return "加载中…";
                     const st = activePred
                       ? "isStatic" in activePred
                         ? activePred.isStatic
                         : activePred.is_static
                       : null;
-                    return st == null ? "缺失" : st ? "静态 (STATIC)" : "动态 (MOVING)";
+                    return st == null ? "暂无数据" : st ? "判定静止" : "判定运动";
                   })()}
                 </strong>
               </div>
               <div>
-                <span>预测版本 / 时钟</span>
+                <span>预测发布时刻</span>
                 <strong>
-                  #{pinnedPrediction ? pinnedPrediction.seq : (activePred && "pred_seq" in activePred ? activePred.pred_seq : "—")} ·{" "}
-                  {fmt(pinnedPrediction ? pinnedPrediction.issuedTimeS : frame?.messages.prediction?.t_s, 2)}s
+                  {fmt(pinnedPrediction ? pinnedPrediction.issuedTimeS : frame?.messages.prediction?.t_s, 2)} 秒
                 </strong>
               </div>
               <div>
-                <span>+{forecastHorizonS.toFixed(1)}s 预测位置偏差</span>
+                <span>+{forecastHorizonS.toFixed(1)} 秒位置偏差</span>
                 <strong className={forecastEval.errorM && forecastEval.errorM >= 3 ? "is-alert" : ""}>
                   {forecastEval.computable && forecastEval.errorM != null
                     ? `${forecastEval.errorM.toFixed(2)} m`
-                    : "不可计算"}
+                    : frameLoading && !frame
+                      ? "加载中…"
+                      : "不可计算"}
                 </strong>
               </div>
             </div>
@@ -226,10 +438,10 @@ export function ApolloModuleEvidencePanel({
                 disabled={!activePred}
                 onClick={onTogglePinPrediction}
               >
-                {pinnedPrediction ? <PinOff size={12} /> : <Pin size={12} />}
+                {pinnedPrediction ? <PinOff size={14} /> : <Pin size={14} />}
                 {pinnedPrediction
-                  ? `取消固定 #${pinnedPrediction.seq ?? "—"}`
-                  : "固定当前预测版本对比"}
+                  ? `取消固定 (${fmt(pinnedPrediction.issuedTimeS, 2)}秒)`
+                  : "固定当前预测版本"}
               </button>
               <label className="apollo-horizon-inline">
                 <span>提前量 +{forecastHorizonS.toFixed(1)}s</span>
@@ -254,17 +466,21 @@ export function ApolloModuleEvidencePanel({
                     className={i === selectedModeIdx ? "is-active" : ""}
                     onClick={() => onSelectModeIdx(i)}
                   >
-                    <span>候选 {i + 1}</span>
+                    <span>候选轨迹 {i + 1}</span>
                     <strong>概率 {fmt((m.probability ?? 0) * 100, 1)}%</strong>
-                    <small>
-                      {m.points.length} 点 · 终点 ({fmt(m.points.at(-1)?.x, 1)}, {fmt(m.points.at(-1)?.y, 1)})
-                    </small>
+                    <small>{m.points.length} 个轨迹点</small>
                   </button>
                 ))}
               </div>
             ) : (
               <p className="apollo-pane-note">
-                {focusedTarget == null ? "当前场景暂无感知/预测目标。" : `目标 #${focusedTarget} 在当前时刻无预测轨迹。`}
+                {frameLoading && !frame
+                  ? "正在读取该场景的模块预测数据…"
+                  : focusedTarget == null
+                    ? "当前场景暂无感知/预测目标。"
+                    : activeObj && (activeObj.speed_mps ?? 0) < 0.2
+                      ? `目标 ${focusedTarget} 当前处于静止状态，预测模块未发布运动轨迹。`
+                      : `目标 ${focusedTarget} 在当前时刻暂未输出预测轨迹。`}
               </p>
             )}
           </div>
@@ -274,44 +490,48 @@ export function ApolloModuleEvidencePanel({
           <div className="apollo-mod-pane">
             <div className="apollo-kv-grid">
               <div>
-                <span>发布规划序号 / 状态</span>
-                <strong>
-                  #{frame?.planning?.seq ?? "—"} · {frame?.planning?.status ?? "缺失"}
+                <span>规划状态</span>
+                <strong className={frame?.planning?.is_estop ? "is-alert" : ""}>
+                  {frame?.planning?.is_estop ? "触发紧急制动" : statusToZh(frame?.planning?.status)}
                 </strong>
               </div>
               <div>
-                <span>规划首点目标速度</span>
+                <span>规划目标车速</span>
                 <strong>{fmt(frame?.planning?.points[0]?.v)} m/s</strong>
               </div>
               <div>
-                <span>实测最近车身净空</span>
-                <strong>
-                  {targetCg?.computable ? `${fmt(targetCg.actual_m, 2)} m` : "不可计算"}
+                <span>两车实测车距</span>
+                <strong
+                  className={
+                    targetCg?.computable && targetCg.actual_m != null && targetCg.actual_m < 0.5
+                      ? "is-alert"
+                      : ""
+                  }
+                >
+                  {targetCg?.computable ? `${fmt(targetCg.actual_m, 2)} m` : "需自车尺寸"}
                 </strong>
               </div>
               <div>
-                <span>所用规划同刻净空</span>
+                <span>规划预期车距</span>
                 <strong>
-                  {targetCg?.computable ? `${fmt(targetCg.planned_m, 2)} m` : "不可计算"}
+                  {targetCg?.computable ? `${fmt(targetCg.planned_m, 2)} m` : "需自车尺寸"}
                 </strong>
               </div>
             </div>
             <div className="apollo-decision-strip">
-              <span>当前对象决策：</span>
+              <span>针对当前目标的决策：</span>
               {decisions.length > 0 ? (
                 decisions.map((d, idx) => (
                   <em key={idx} className="apollo-decision-chip">
-                    #{d.object_name || d.id}: {d.type || d.action}
+                    目标 {d.object_name || d.id}：{decisionToZh(d.type || d.action)}
                   </em>
                 ))
               ) : (
-                <small>对当前焦点目标无单独标签决策（沿参考线通行或驻车）</small>
+                <small>沿参考线正常通行</small>
               )}
             </div>
-            {!frame?.clearance_geometry?.computable && (
-              <p className="apollo-pane-note">
-                {frame?.clearance_geometry?.reason ?? "当前时刻缺少计算净空所需的同步外形或时钟。"}
-              </p>
+            {frame?.planning?.estop_reason && (
+              <p className="apollo-pane-note is-warn">急停原因：{frame.planning.estop_reason}</p>
             )}
           </div>
         )}
@@ -320,23 +540,23 @@ export function ApolloModuleEvidencePanel({
           <div className="apollo-mod-pane">
             <div className="apollo-kv-grid">
               <div>
-                <span>控制序号 / 状态</span>
-                <strong>
-                  #{frame?.control?.seq ?? "—"} · {frame?.control?.status ?? "缺失"}
-                </strong>
+                <span>控制状态</span>
+                <strong>{statusToZh(frame?.control?.status)}</strong>
               </div>
               <div>
-                <span>控制参考速度 / 实测</span>
+                <span>参考 / 实测车速</span>
                 <strong>
                   {fmt(frame?.control?.speed_ref, 2)} / {fmt(frame?.chassis?.speed_mps, 2)} m/s
                 </strong>
               </div>
               <div>
-                <span>控制参考加速度</span>
-                <strong>{fmt(frame?.control?.accel_ref, 2)} m/s²</strong>
+                <span>速度误差 / 横向误差</span>
+                <strong>
+                  {fmt(frame?.control?.speed_error, 2)} m/s · {fmt(frame?.control?.lateral_error, 2)} m
+                </strong>
               </div>
               <div>
-                <span>油门 / 制动 / 转向指令</span>
+                <span>油门 / 制动 / 转向</span>
                 <strong>
                   {fmt(frame?.control?.throttle, 0)}% / {fmt(frame?.control?.brake, 0)}% /{" "}
                   {fmt(frame?.control?.steering, 1)}%
@@ -345,26 +565,10 @@ export function ApolloModuleEvidencePanel({
             </div>
             {frame?.control?.status_message && (
               <p className="apollo-pane-note is-warn">
-                控制报文状态说明：{frame.control.status_message}
+                控制状态提示：{frame.control.status_message}
               </p>
             )}
           </div>
-        )}
-
-        {moduleTab === "receipts" && (
-          <EvidenceChainGraph
-            frame={frame}
-            pinnedPrediction={pinnedPrediction}
-            selectedModule={chainNode}
-            onSelectModule={(m) =>
-              onModuleTabChange(
-                m === "Prediction" ? "prediction" : m === "Planning" ? "planning" : "control",
-              )
-            }
-            onSeek={onSeek}
-            onOpenRawModal={onOpenRawModal}
-            evidenceItems={(analysis?.events ?? []).map((e, i) => ({ ...e, id: `E${i}` }))}
-          />
         )}
       </div>
     </div>
@@ -395,14 +599,14 @@ export function ApolloChartAndCaliperPanel({
   return (
     <div className="cockpit-map-slot apollo-chart-card">
       <div className="panel-title apollo-panel-title">
-        <span>时序联动测量与净空几何</span>
+        <span>时序曲线</span>
         <div className="apollo-chart-tabs" role="tablist" aria-label="测量图表切换">
           {(
             [
               ["pred_error", "预测误差"],
-              ["clearance", "车身净空"],
-              ["speed", "速度跟踪"],
-              ["caliper", "净空卡尺"],
+              ["clearance", "车距"],
+              ["speed", "车速"],
+              ["caliper", "车距图"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -436,7 +640,7 @@ export function ApolloChartAndCaliperPanel({
             onApplyWindow={onApplyWindow}
           />
         ) : (
-          <div className="clearance-caliper-empty">正在读取所选窗口测量序列…</div>
+          <div className="clearance-caliper-empty">正在读取测量曲线…</div>
         )}
       </div>
     </div>
@@ -462,14 +666,22 @@ export function ApolloEventHistoryPanel({
   );
 
   return (
-    <div className="diagnosis-history-panel apollo-history-panel">
+    <div className="diagnosis-history-panel apollo-history-panel" data-lenis-prevent-wheel="">
       <div className="result-title">
-        <HistoryIcon size={16} aria-hidden="true" />
-        <span>异常事件流</span>
+        <HistoryIcon size={17} aria-hidden="true" />
+        <span>关键异常记录</span>
         <strong>{filtered.length} 条</strong>
       </div>
       <div className="apollo-event-filter-pills" role="group" aria-label="监测栏事件筛选">
-        {(["all", "Prediction", "Planning", "Control", "STL"] as const).map((m) => (
+        {(
+          [
+            ["all", "全部"],
+            ["Prediction", "预测"],
+            ["Planning", "规划"],
+            ["Control", "控制"],
+            ["STL", "安全规约"],
+          ] as const
+        ).map(([m, label]) => (
           <button
             key={m}
             type="button"
@@ -477,19 +689,20 @@ export function ApolloEventHistoryPanel({
             aria-pressed={moduleFilter === m}
             onClick={() => onModuleFilterChange(m)}
           >
-            {m === "all" ? "全部" : m}
+            {label}
           </button>
         ))}
       </div>
-      <div className="risk-events-list">
+      <div className="risk-events-list" data-lenis-prevent-wheel="">
         {filtered.length === 0 ? (
-          <div className="risk-events-empty">当前筛选与时间窗内暂无记录异常。</div>
+          <div className="risk-events-empty">当前窗口暂无异常记录</div>
         ) : (
           filtered.map((ev, idx) => {
             const active = Math.abs(currentTime - ev.t_s) <= 0.25;
             const high =
               ev.source === "prediction_error" ||
               ev.source === "missing_input" ||
+              ev.source === "live_stl" ||
               ev.source === "archived_stl";
             return (
               <button
@@ -503,11 +716,11 @@ export function ApolloEventHistoryPanel({
                 </span>
                 <span className="risk-event-copy">
                   <strong>
-                    {ev.t_s.toFixed(2)}s · {ev.title}
+                    {ev.t_s.toFixed(2)} 秒 · {humanizeReportText(ev.title)}
                   </strong>
                   <span>
-                    {ev.module}
-                    {ev.target_id != null ? ` · 目标 #${ev.target_id}` : ""} — {ev.detail}
+                    {moduleToZh(ev.module)}
+                    {ev.target_id != null ? ` · 目标 ${ev.target_id}` : ""} · {humanizeReportText(ev.detail)}
                   </span>
                 </span>
                 <span className="risk-event-time">
@@ -523,35 +736,34 @@ export function ApolloEventHistoryPanel({
   );
 }
 
-const APOLLO_STAGE_LABELS: Record<string, string> = {
-  queued: "正在排队等待诊断工作线程",
-  validation: "正在校验 Record 索引与时间窗",
-  alignment: "正在对齐六话题与输入报文头",
-  evidence: "正在提取跨模块异常证据",
-  narrative: "正在请求可选外部模型复核",
-  report: "正在组装并归档可回放报告",
-  complete: "诊断报告已生成",
-  failed: "诊断任务失败",
-  cancelled: "诊断已取消",
-};
-
+/**
+ * 03 智能体诊断核心控制面板：
+ * - 模式切换（离线诊断 / 智能体诊断）
+ * - 实时模型状态展示与直达配置入口
+ * - 后端真实执行步骤进度（数据检查 → 规约监测 → 异常检测 → 证据分析 → 根因推理 → 报告生成）
+ * - 可折叠工具调用记录
+ * - 诚实报错（绝不拿规则结果冒充智能体结果）
+ */
 export function ApolloDiagnosisActionPanel({
   windowBounds,
   selectedTargetId,
-  modelEnabled,
-  useModelReview,
-  onToggleModelReview,
+  diagnosisMode,
+  onDiagnosisModeChange,
+  modelSnapshot,
+  onOpenModelSettings,
   jobState,
   onStart,
+  onStartOffline,
   onCancel,
   onOpenReport,
   hasCompletedReport,
 }: {
   windowBounds: [number, number];
   selectedTargetId: N;
-  modelEnabled: boolean;
-  useModelReview: boolean;
-  onToggleModelReview: (v: boolean) => void;
+  diagnosisMode: "offline" | "agent";
+  onDiagnosisModeChange: (m: "offline" | "agent") => void;
+  modelSnapshot: ModelConfigSnapshot | null | undefined;
+  onOpenModelSettings: (tab?: "model" | "usage" | "system") => void;
   jobState: {
     job: Job<Report> | null;
     error: string;
@@ -559,6 +771,7 @@ export function ApolloDiagnosisActionPanel({
     sending: boolean;
   };
   onStart: () => void;
+  onStartOffline: () => void;
   onCancel: () => void;
   onOpenReport?: () => void;
   hasCompletedReport?: boolean;
@@ -566,156 +779,452 @@ export function ApolloDiagnosisActionPanel({
   const stage = jobState.job?.stage ?? "queued";
   const pct = jobState.job?.percent ?? (hasCompletedReport ? 100 : 0);
   const failed = stage === "failed" || Boolean(jobState.error);
+  const errText = jobState.error || jobState.job?.error || "";
+
+  const modelStatus = modelSnapshot?.status ?? "unconfigured";
+  const modelStatusLabel = modelSnapshot?.status_label ?? "未配置模型";
+  const activeProfile = modelSnapshot?.active_profile;
+  const isAgentMode = diagnosisMode === "agent";
+  const steps = jobState.job?.steps ?? [];
+  const toolCalls = jobState.job?.toolCalls ?? [];
 
   return (
-    <aside className="diagnosis-panel diagnosis-panel--compact">
-      <div className="diagnosis-progress">
-        <div className="diagnosis-action__header">
-          <span>全域模块故障诊断</span>
-          <strong aria-live="polite">
-            {jobState.active
-              ? "正在分析日志证据链"
-              : failed
-                ? "诊断任务异常"
-                : hasCompletedReport
-                  ? "诊断报告已就绪"
-                  : "本地规则引擎就绪"}
-          </strong>
-        </div>
-
-        <div className="diagnosis-action__status-grid">
+    <aside className="diagnosis-panel diagnosis-panel--compact dg-diag-console" data-lenis-prevent-wheel="">
+      <div className="diagnosis-progress dg-diag-console__inner">
+        <div className="dg-diag-console__head">
           <div>
-            <span>诊断范围与目标</span>
-            <strong>
-              {windowBounds[0].toFixed(1)}–{windowBounds[1].toFixed(1)}s ·{" "}
-              {selectedTargetId == null ? "自动目标" : `目标 #${selectedTargetId}`}
-            </strong>
+            <h3>故障诊断控制台</h3>
+            <span className="dg-mode-chip">
+              {isAgentMode ? "当前智能体模式" : "当前离线模式"}
+            </span>
           </div>
-          <div>
-            <span>当前阶段</span>
-            <strong>
-              {jobState.active
-                ? `${pct}% · ${APOLLO_STAGE_LABELS[stage] ?? stage}`
-                : hasCompletedReport
-                  ? "已完成归档"
-                  : "待执行"}
-            </strong>
-          </div>
-        </div>
-
-        <label className="apollo-model-toggle">
-          <input
-            type="checkbox"
-            checked={useModelReview && modelEnabled}
-            disabled={!modelEnabled || jobState.active}
-            onChange={(e) => onToggleModelReview(e.target.checked)}
-          />
-          <Sparkles size={12} aria-hidden="true" />
-          <span>
-            可选模型复核
-            {modelEnabled ? "（发送脱敏证据摘要）" : "（当前为纯离线可验证模式）"}
+          <span className="dg-diag-scope">
+            {windowBounds[0].toFixed(1)}–{windowBounds[1].toFixed(1)}s ·{" "}
+            {selectedTargetId == null ? "自动目标" : `目标 #${selectedTargetId}`}
           </span>
-        </label>
-
-        <div
-          className="cockpit-diagnosis-progress"
-          role="progressbar"
-          aria-label="诊断进度"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-        >
-          <i style={{ width: `${pct}%` }} />
         </div>
 
-        {(jobState.error || jobState.job?.error) && (
-          <p className="diagnosis-progress__notice is-error" role="alert">
-            {jobState.error || jobState.job?.error}
-          </p>
-        )}
-
-        <div className="apollo-diag-btn-row">
+        {/* Mode Switcher */}
+        <div className="dg-mode-switch" role="tablist" aria-label="诊断模式选择">
           <button
-            className="diagnose-button"
             type="button"
+            role="tab"
+            aria-selected={!isAgentMode}
+            className={!isAgentMode ? "is-active" : ""}
             disabled={jobState.active}
-            onClick={onStart}
+            onClick={() => onDiagnosisModeChange("offline")}
           >
-            {failed ? <RotateCcw size={14} /> : <ScanSearch size={14} />}
-            {jobState.active ? "正在诊断…" : failed ? "重新诊断" : "启动全域诊断"}
+            <ShieldCheck size={15} aria-hidden="true" />
+            <span>离线诊断</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isAgentMode}
+            className={isAgentMode ? "is-active" : ""}
+            disabled={jobState.active}
+            onClick={() => onDiagnosisModeChange("agent")}
+          >
+            <Bot size={15} aria-hidden="true" />
+            <span>智能体诊断</span>
+          </button>
+        </div>
+
+        {/* Live Model Status Row */}
+        <div className={`dg-model-status-box dg-model-status-box--${modelStatus}`}>
+          <div className="dg-model-status-box__info">
+            <span className={`dg-status-dot dg-status-dot--${modelStatus}`} aria-hidden="true" />
+            <div>
+              <strong>{modelStatusLabel}</strong>
+              <p>
+                {activeProfile
+                  ? `${activeProfile.provider} · ${activeProfile.model}`
+                  : "离线模式可直接运行 HINT 规约与技能；配置 API 后启用智能体"}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="dg-btn-ghost dg-btn-sm"
+            onClick={() => onOpenModelSettings("model")}
+          >
+            <Settings size={14} aria-hidden="true" />
+            {activeProfile ? "切换 / 管理" : "配置模型"}
+          </button>
+        </div>
+
+        {/* Primary Action Row */}
+        <div className="apollo-diag-btn-row">
+          {isAgentMode && !activeProfile ? (
+            <button
+              className="diagnose-button dg-cta-primary"
+              type="button"
+              onClick={() => onOpenModelSettings("model")}
+            >
+              <Cpu size={16} aria-hidden="true" />
+              先配置模型 API
+            </button>
+          ) : (
+            <button
+              className="diagnose-button dg-cta-primary"
+              type="button"
+              disabled={jobState.active}
+              onClick={onStart}
+              data-testid="start-diagnosis-btn"
+            >
+              {jobState.active ? (
+                <Loader2 size={16} className="spin" aria-hidden="true" />
+              ) : failed ? (
+                <RotateCcw size={16} aria-hidden="true" />
+              ) : isAgentMode ? (
+                <Sparkles size={16} aria-hidden="true" />
+              ) : (
+                <ScanSearch size={16} aria-hidden="true" />
+              )}
+              {jobState.active
+                ? `正在执行诊断 (${pct}%)`
+                : failed
+                  ? "重新执行诊断"
+                  : isAgentMode
+                    ? "启动智能体诊断"
+                    : "启动离线诊断"}
+            </button>
+          )}
           {jobState.active && (
             <button className="diagnose-button is-secondary" type="button" onClick={onCancel}>
-              <X size={14} />
+              <X size={15} aria-hidden="true" />
               取消
             </button>
           )}
           {!jobState.active && hasCompletedReport && onOpenReport && (
             <button className="diagnose-button is-secondary" type="button" onClick={onOpenReport}>
-              <ExternalLink size={14} />
+              <ExternalLink size={15} aria-hidden="true" />
               查看报告 (04)
             </button>
           )}
         </div>
+
+        {/* Progress Bar */}
+        {(jobState.active || pct > 0) && (
+          <div
+            className="cockpit-diagnosis-progress"
+            role="progressbar"
+            aria-label="诊断进度"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+          >
+            <i style={{ width: `${pct}%` }} />
+          </div>
+        )}
+
+        {/* Real Backend Step Stepper */}
+        {steps.length > 0 && (
+          <ol className="dg-step-list" aria-label="实时诊断执行步骤">
+            {steps.map((st) => (
+              <li key={st.id} className={`dg-step-item dg-step-item--${st.status}`}>
+                <span className="dg-step-item__icon" aria-hidden="true">
+                  {st.status === "done" ? (
+                    <CheckCircle2 size={15} />
+                  ) : st.status === "running" ? (
+                    <Loader2 size={15} className="spin" />
+                  ) : st.status === "failed" ? (
+                    <XCircle size={15} />
+                  ) : (
+                    <span className="dg-step-dot" />
+                  )}
+                </span>
+                <div className="dg-step-item__copy">
+                  <strong>{st.label}</strong>
+                  {st.detail && <span>{st.detail}</span>}
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+
+        {/* Expandable Real Tool Calls */}
+        {toolCalls.length > 0 && (
+          <details className="dg-tool-trace">
+            <summary>
+              <Wrench size={14} aria-hidden="true" />
+              <span>工具调用记录（{toolCalls.length} 次）</span>
+            </summary>
+            <ul>
+              {toolCalls.map((tc, idx) => (
+                <li key={`${tc.step}-${tc.tool}-${idx}`} className={`is-${tc.status}`}>
+                  <div>
+                    <strong>{toolNameToZh(tc.tool)}</strong>
+                    {tc.duration_ms != null && <small>{tc.duration_ms} ms</small>}
+                  </div>
+                  {tc.summary && <p>{tc.summary}</p>}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        {/* Honest Error Alert */}
+        {errText && (
+          <div className="dg-diag-error-box" role="alert">
+            <div className="dg-diag-error-box__title">
+              <ShieldAlert size={16} aria-hidden="true" />
+              <strong>诊断未完成</strong>
+            </div>
+            <p>{errText}</p>
+            <div className="dg-diag-error-box__actions">
+              <button
+                type="button"
+                className="dg-btn-secondary dg-btn-sm"
+                onClick={() => onOpenModelSettings("model")}
+              >
+                检查模型配置
+              </button>
+              {isAgentMode && (
+                <button
+                  type="button"
+                  className="dg-btn-ghost dg-btn-sm"
+                  onClick={() => {
+                    onDiagnosisModeChange("offline");
+                    onStartOffline();
+                  }}
+                >
+                  显式改用离线诊断
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </aside>
   );
 }
 
 /**
- * Rendered inside ReportScreen (`04 / 诊断报告`) for Apollo reports:
- * Clearly separates Local Rule Diagnosis, Optional Model Review, and Frozen Historical HINT Archive!
+ * 04 诊断报告结论优先顶部摘要 + 可展开技术明细（实时 STL / 6 项 HINT 技能 / 智能体轨迹 / 历史研究对照）
  */
-export function ApolloReportProvenanceStrip({
+export function ApolloReportSummaryStrip({
   report,
   historical,
+  onSeek,
+  onOpenLive,
 }: {
   report: Report;
   historical: HistoricalHintRun[];
+  onSeek: (t: number) => void;
+  onOpenLive: () => void;
 }) {
-  const mr = report.model_review;
-  const hist = historical[0];
+  const agent = report.agent_diagnosis;
+  const stl = report.stl_monitor;
+  const skills = report.hint_skills ?? [];
+  const isAgent = report.mode === "agent" && agent?.status === "completed";
+  const rawTopModule = isAgent
+    ? agent.root_cause_module || null
+    : report.candidates[0]?.module || null;
+  const topModule = rawTopModule ? moduleToZh(rawTopModule) : "未发现明确异常";
+  const stlViolated = stl?.violations?.length ?? stl?.rules.filter((r) => r.violated).length ?? 0;
+  const stlEvaluated = stl?.rules.filter((r) => r.applicable).length ?? 0;
+  const anomalousSkills = skills.filter((s) => s.status === "anomalous").length;
+  const firstViolationTime =
+    stl?.violation_interval?.first_violation_t_s ??
+    stl?.rules.find((r) => r.violated)?.first_violation_t_s ??
+    null;
+
   return (
-    <section className="apollo-report-provenance" aria-label="三种诊断与历史来源对照">
-      <div className="apollo-prov-card is-live">
-        <div className="apollo-prov-card__head">
-          <ShieldCheck size={13} aria-hidden="true" />
-          <strong>本地规则诊断（本次运行）</strong>
+    <section className="dg-report-summary" aria-label="诊断结论摘要与算法明细">
+      <div className="dg-report-kpi-grid">
+        <div className={`dg-report-kpi ${!rawTopModule ? "" : "is-primary"}`}>
+          <span>疑似故障模块</span>
+          <strong>{topModule}</strong>
+          <small>
+            {isAgent
+              ? `置信度：${Math.round((agent.confidence ?? 0) * 100)}%`
+              : report.candidates.length > 1
+                ? `共 ${report.candidates.length} 个重点排查模块`
+                : "基于本次日志实时计算"}
+          </small>
         </div>
-        <p>
-          引擎 <code>{report.engine ?? "apollo-window-rules-v1"}</code> · 候选模块：
-          <b>
-            {report.candidates.length
-              ? report.candidates.map((c) => `${c.module}(${c.evidence_ids.length})`).join("、")
-              : "证据不足"}
-          </b>
-        </p>
+
+        <div className="dg-report-kpi">
+          <span>诊断方式</span>
+          <strong>{isAgent ? "智能体深度诊断" : "离线规约诊断"}</strong>
+          <small>
+            {isAgent
+              ? `${agent.provider ?? ""} · ${agent.model}`
+              : `${anomalousSkills} / ${skills.length || 6} 项专项核验发现异常`}
+          </small>
+        </div>
+
+        <div className="dg-report-kpi">
+          <span>安全规约检查</span>
+          <strong>
+            {stlViolated > 0 ? `${stlViolated} 项违规` : `${stlEvaluated} 项通过`}
+          </strong>
+          {firstViolationTime != null ? (
+            <button
+              type="button"
+              className="dg-kpi-jump"
+              onClick={() => {
+                onSeek(firstViolationTime + 1e-6);
+                onOpenLive();
+              }}
+            >
+              跳至首次违规 {firstViolationTime.toFixed(2)} 秒
+            </button>
+          ) : (
+            <small>已完成 {stlEvaluated} 项适用规约检查</small>
+          )}
+        </div>
+
+        <div className="dg-report-kpi">
+          <span>可回放证据</span>
+          <strong>{report.evidence.length} 条</strong>
+          <small>
+            分析区间 {report.window.start_s.toFixed(1)}–{report.window.end_s.toFixed(1)} 秒
+            {report.window.target_id != null ? ` · 目标 ${report.window.target_id}` : ""}
+          </small>
+        </div>
       </div>
 
-      <div className="apollo-prov-card">
-        <div className="apollo-prov-card__head">
-          <Sparkles size={13} aria-hidden="true" />
-          <strong>可选外部模型复核</strong>
-        </div>
-        <p>
-          {mr?.status === "completed"
-            ? `${mr.model} 建议优先排查 ${mr.module ?? "待定"}：${mr.rationale}`
-            : mr?.status === "fallback"
-              ? `模型降级回退（${mr.reason ?? "未通过引用校验"}）`
-              : "未启用付费/外部模型，结果完全由确定性日志规则生成"}
-        </p>
-      </div>
+      {/* Collapsible Technical Drilldowns */}
+      <div className="dg-report-accordions">
+        {stl && stl.rules.length > 0 && (
+          <details className="dg-accordion">
+            <summary>
+              <SlidersHorizontal size={15} aria-hidden="true" />
+              <span>实时安全规约检查详情（{stlViolated} 项违规 / {stlEvaluated} 项已检查）</span>
+            </summary>
+            <div className="dg-accordion__body">
+              <div className="dg-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>安全规约</th>
+                      <th>检查结果</th>
+                      <th>最小安全余量</th>
+                      <th>首次违规时刻</th>
+                      <th>说明</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {stl.rules.map((r) => {
+                      const badge = STL_STATUS_LABELS[r.status] ?? { text: r.status, tone: "muted" };
+                      return (
+                        <tr key={r.name}>
+                          <td>
+                            <strong>{r.title}</strong>
+                          </td>
+                          <td>
+                            <span className={`dg-tag dg-tag--${badge.tone}`}>{badge.text}</span>
+                          </td>
+                          <td>{r.robustness != null ? r.robustness.toFixed(3) : "—"}</td>
+                          <td>
+                            {r.first_violation_t_s != null ? (
+                              <button
+                                type="button"
+                                className="ads-table-jump"
+                                onClick={() => {
+                                  onSeek(r.first_violation_t_s! + 1e-6);
+                                  onOpenLive();
+                                }}
+                              >
+                                {r.first_violation_t_s.toFixed(2)} 秒
+                              </button>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td>{r.reason ?? "按规约完成检查"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        )}
 
-      <div className="apollo-prov-card is-historical">
-        <div className="apollo-prov-card__head">
-          <HistoryIcon size={13} aria-hidden="true" />
-          <strong>冻结历史 HINT 实验档案</strong>
-        </div>
-        <p>
-          {hist
-            ? `归档定位：${hist.module ?? "未定位"}（${hist.verification_status ?? hist.status ?? "已归档"}）· 独立保留不混入本次结论`
-            : "外部导入日志无冻结研究实验档案"}
-        </p>
+        {skills.length > 0 && (
+          <details className="dg-accordion">
+            <summary>
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>六项模块专项核验结果（{anomalousSkills} 项发现异常）</span>
+            </summary>
+            <div className="dg-accordion__body">
+              <div className="dg-skills-grid">
+                {skills.map((sk) => {
+                  const badge = SKILL_STATUS_LABELS[sk.status] ?? { text: sk.status, tone: "muted" };
+                  return (
+                    <div key={sk.skill} className="dg-skill-card">
+                      <div className="dg-skill-card__head">
+                        <strong>{sk.title}</strong>
+                        <span className={`dg-tag dg-tag--${badge.tone}`}>{badge.text}</span>
+                      </div>
+                      <p>{sk.summary}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </details>
+        )}
+
+        {isAgent && (
+          <details className="dg-accordion">
+            <summary>
+              <Bot size={15} aria-hidden="true" />
+              <span>
+                智能体排查步骤与模型消耗（{agent.model} ·{" "}
+                {agent.usage?.total_tokens != null
+                  ? `${agent.usage.total_tokens} Tokens`
+                  : `${agent.tool_calls?.length ?? 0} 次核查`}
+                ）
+              </span>
+            </summary>
+            <div className="dg-accordion__body">
+              <div className="dg-agent-meta">
+                <span>输入 Token：{agent.usage?.prompt_tokens ?? "—"}</span>
+                <span>输出 Token：{agent.usage?.completion_tokens ?? "—"}</span>
+                <span>总耗时：{agent.usage?.total_latency_ms ?? "—"} ms</span>
+                <span>引用证据：{agent.evidence_ids.length} 条</span>
+              </div>
+              {agent.rationale && (
+                <p className="dg-agent-reasoning">{agent.rationale}</p>
+              )}
+              {(agent.tool_calls?.length ?? 0) > 0 && (
+                <ul className="dg-agent-tools">
+                  {agent.tool_calls!.map((tc, i) => (
+                    <li key={i}>
+                      <strong>
+                        第 {tc.step} 步 · {toolNameToZh(tc.tool)}
+                      </strong>
+                      {tc.duration_ms != null && <em>{tc.duration_ms} ms</em>}
+                      {tc.summary && <span>{tc.summary}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </details>
+        )}
+
+        {historical.length > 0 && (
+          <details className="dg-accordion dg-accordion--historical">
+            <summary>
+              <HistoryIcon size={15} aria-hidden="true" />
+              <span>历史研究档案对照（只读参考 · 不参与本次诊断）</span>
+            </summary>
+            <div className="dg-accordion__body">
+              {historical.map((h, idx) => (
+                <div key={idx} className="dg-hist-row">
+                  <span className="dg-tag dg-tag--muted">历史归档：{moduleToZh(h.module)}</span>
+                  <span>{h.summary ?? "离线历史研究记录"}</span>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
       </div>
     </section>
   );
@@ -728,14 +1237,14 @@ export function ApolloReportExportButton({ reportId }: { reportId: string }) {
       href={url("reports/" + encodeURIComponent(reportId) + "/export")}
       download
     >
-      <Download size={13} aria-hidden="true" />
+      <Download size={14} aria-hidden="true" />
       导出 JSON
     </a>
   );
 }
 
 /**
- * On-demand modal for Raw JSON messages, Topic counts, aligned clocks, and frozen STL table.
+ * On-demand modal for Raw JSON messages, Topic counts, aligned clocks, and STL reference.
  */
 export function ApolloRawDetailsModal({
   open,
@@ -787,15 +1296,15 @@ export function ApolloRawDetailsModal({
     >
       <header className="ads-modal-header">
         <div>
-          <span className="ads-modal-kicker">按需技术核查面板 · t = {fmt(frame?.t_s, 3)} s</span>
-          <h2>{scene?.display_name ?? scene?.name ?? "Apollo 场景"} · 原始报文与数据覆盖</h2>
+          <span className="ads-modal-kicker">技术核查 · t = {fmt(frame?.t_s, 3)} s</span>
+          <h2>{scene?.display_name ?? scene?.name ?? "Apollo 场景"} · 原始报文与通道统计</h2>
         </div>
         <button
           type="button"
           className="ads-modal-close"
           onClick={() => dialogRef.current?.close()}
         >
-          <X size={15} aria-hidden="true" />
+          <X size={16} aria-hidden="true" />
           关闭
         </button>
       </header>
@@ -820,7 +1329,7 @@ export function ApolloRawDetailsModal({
 
         <section className="ads-raw-section">
           <div className="ads-raw-section__head">
-            <h3>当前游标消息解析字段 (JSON)</h3>
+            <h3>当前时刻报文解析字段 (JSON)</h3>
             <select
               aria-label="解析字段选择"
               value={kind in payloads ? kind : "planning"}
@@ -834,20 +1343,20 @@ export function ApolloRawDetailsModal({
             </select>
           </div>
           <pre className="ads-json-viewer">
-            {payloads[kind] == null ? "当前时刻该字段无新鲜采样（缺失）" : JSON.stringify(payloads[kind], null, 2)}
+            {payloads[kind] == null ? "当前时刻无对应采样" : JSON.stringify(payloads[kind], null, 2)}
           </pre>
         </section>
 
         <details className="ads-raw-details" open>
-          <summary>六话题对齐消息头与时钟（Record 相对秒 vs 仿真时钟秒）</summary>
+          <summary>六话题对齐消息头与时钟</summary>
           <div className="ads-modal-table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>话题</th>
                   <th>序号</th>
-                  <th>Record 相对秒</th>
-                  <th>消息头秒 (header_s)</th>
+                  <th>相对秒</th>
+                  <th>消息头秒</th>
                 </tr>
               </thead>
               <tbody>
@@ -865,13 +1374,13 @@ export function ApolloRawDetailsModal({
         </details>
 
         <details className="ads-raw-details">
-          <summary>全量 Topic 消息计数（{Object.keys(scene?.topics ?? {}).length} 个通道）</summary>
+          <summary>全量 Topic 通道计数（{Object.keys(scene?.topics ?? {}).length} 个通道）</summary>
           <div className="ads-modal-table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Topic 名称</th>
-                  <th>记录消息数</th>
+                  <th>消息数</th>
                 </tr>
               </thead>
               <tbody>
@@ -888,7 +1397,7 @@ export function ApolloRawDetailsModal({
 
         {(scene?.stl?.length ?? 0) > 0 && (
           <details className="ads-raw-details">
-            <summary>冻结 STL 安全规约监测表（{scene?.stl?.length ?? 0} 项）</summary>
+            <summary>离线归档 STL 参考表（{scene?.stl?.length ?? 0} 项）</summary>
             <div className="ads-modal-table-wrap">
               <table>
                 <thead>
@@ -896,7 +1405,7 @@ export function ApolloRawDetailsModal({
                     <th>规约名称</th>
                     <th>类型</th>
                     <th>违反</th>
-                    <th>鲁棒度</th>
+                    <th>安全裕度</th>
                     <th>首次违反时刻</th>
                   </tr>
                 </thead>

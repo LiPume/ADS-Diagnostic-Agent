@@ -173,11 +173,13 @@ def downstream_chain(db, start, pred_row):
     }
 
 
-def footprint_geometry(db, frame, info):
-    if info.get("record_revision") != "hint-canonical-v3":
+def footprint_geometry(db, frame, info, ego_geometry=None):
+    if ego_geometry is None and info.get("record_revision") == "hint-canonical-v3":
+        ego_geometry = {"length": 4.7, "width": 2.06, "rear_axle_offset": 2.697298 / 2}
+    if ego_geometry is None:
         return {
             "computable": False,
-            "reason": "外部导入日志缺少已标定的自车几何尺寸与后轴偏置，不伪造车身净空。",
+            "reason": "当前日志未配置自车外形尺寸，可在「系统设置」或场景配置中填写长宽后计算净空。",
             "ego_corners": None,
             "planned_ego_corners": None,
             "targets": {},
@@ -185,8 +187,12 @@ def footprint_geometry(db, frame, info):
     from shapely.geometry import Polygon
     from shapely.ops import nearest_points
 
+    ego_len = float(ego_geometry["length"])
+    ego_wid = float(ego_geometry["width"])
+    ego_off = float(ego_geometry.get("rear_axle_offset") or 0.0)
+
     def body(pose):
-        return rectangle(*pose, 4.7, 2.06, 2.697298 / 2) if pose is not None else None
+        return rectangle(*pose, ego_len, ego_wid, ego_off) if pose is not None else None
 
     def corners_of(poly):
         return [[round(x, 3), round(y, 3)] for x, y in list(poly.exterior.coords)[:-1]] if poly is not None else None
@@ -269,7 +275,7 @@ def footprint_geometry(db, frame, info):
     }
 
 
-def replay(db, info, t_s):
+def replay(db, info, t_s, ego_geometry=None):
     start = int(info["start_ns"])
     ns = start + round(t_s*NS)
     frame = read_snapshot(db,start,ns)
@@ -328,7 +334,7 @@ def replay(db, info, t_s):
         obj["errors_1s"] = forecast(db,obj,int(pred["record_ns"]),1.)
         obj["errors_3s"] = forecast(db,obj,int(pred["record_ns"]),3.)
     frame["downstream"] = downstream_chain(db, start, pred_row)
-    frame["clearance_geometry"] = footprint_geometry(db, frame, info)
+    frame["clearance_geometry"] = footprint_geometry(db, frame, info, ego_geometry=ego_geometry)
     return frame
 
 
@@ -341,8 +347,10 @@ def rectangle(x, y, heading, length, width, offset=0):
                     for f,l in [(length/2,width/2),(length/2,-width/2),(-length/2,-width/2),(-length/2,width/2)]])
 
 
-def clearances(db, frame, info, target, obs):
-    if obs is None or info["record_revision"] != "hint-canonical-v3":
+def clearances(db, frame, info, target, obs, ego_geometry=None):
+    if ego_geometry is None and info.get("record_revision") == "hint-canonical-v3":
+        ego_geometry = {"length": 4.7, "width": 2.06, "rear_axle_offset": 2.697298 / 2}
+    if obs is None or ego_geometry is None:
         return None, None, None, None
     from shapely.geometry import Polygon
     obs_ns = int(frame["messages"]["objects"]["record_ns"])
@@ -354,9 +362,11 @@ def clearances(db, frame, info, target, obs):
     if shape is None or not shape.is_valid or shape.is_empty:
         return None,None,None,None
     ego = frame["ego"]
-    # Same body dimensions and rear-axle offset as the frozen benchmark.
+    ego_len = float(ego_geometry["length"])
+    ego_wid = float(ego_geometry["width"])
+    ego_off = float(ego_geometry.get("rear_axle_offset") or 0.0)
     def body(pose):
-        return rectangle(*pose,4.7,2.06,2.697298/2) if pose is not None else None
+        return rectangle(*pose, ego_len, ego_wid, ego_off) if pose is not None else None
     measured = body([ego["x"],ego["y"],ego["heading"]]) if ego and abs(int(ego["record_ns"])-obs_ns) <= 100_000_000 else None
     plan = frame["consumed_planning"]
     planned = None
@@ -374,7 +384,7 @@ def control_point(frame):
     return matching[0] if len(matching) == 1 else None
 
 
-def analyze_window(db, info, start_s, end_s, target):
+def analyze_window(db, info, start_s, end_s, target, ego_geometry=None):
     start = int(info["start_ns"])
     times = [start_s + (end_s-start_s)*i/100 for i in range(101)] if end_s > start_s else [start_s]
     if target is None:
@@ -419,16 +429,18 @@ def analyze_window(db, info, start_s, end_s, target):
                              f"目标 {oid} 在 {h} s 时的最佳候选中心误差 {error:.2f} m，比较同 ID 后续感知。",
                              oid,msg["prediction"],error)
         if ctrl and "no trajectory" in (ctrl.get("status_message") or "").lower():
-            evidence("missing_input","Control","控制报告无轨迹点",
-                     f"{ctrl['status_message']}；油门 {ctrl['throttle']}%，制动 {ctrl['brake']}%。",None,ctrl)
+            evidence("missing_input","Control","控制模块未收到规划路线",
+                     f"控制模块提示缺少规划轨迹点；油门 {ctrl['throttle']}%，制动 {ctrl['brake']}%。",None,ctrl)
         if plan.get("status") not in (None,"OK"):
-            evidence("planning_status","Planning","规划报文含异常状态",
-                     f"{plan['status']} {plan.get('status_message') or ''}",None,plan)
+            evidence("planning_status","Planning","规划器回报运行异常",
+                     f"规划模块报错，未能正常输出可行路径。",None,plan)
         for receipt in frame["receipts"]:
             consumer = frame["consumed_planning"] if receipt["to"] == "planning" else ctrl
             if receipt["status"] in ("missing_header","unmatched","ambiguous") and consumer:
+                from_zh = {"prediction": "预测模块", "planning": "规划模块"}.get(receipt["from"], receipt["from"])
+                to_zh = {"planning": "规划模块", "control": "控制模块"}.get(receipt["to"], receipt["to"])
                 evidence("receipt_unmatched","Planning" if receipt["to"]=="planning" else "Control",
-                         "输入引用证据不足",f"{receipt['from']} → {receipt['to']}，状态 {receipt['status']}；现有记录无法唯一解析该输入。",
+                         "未匹配到对应的上游指令",f"{from_zh}至{to_zh}在此时刻未能唯一关联到上游指令。",
                          None,consumer)
         if point.get("v") is not None and ctrl.get("speed_ref") is not None:
             err = abs(point["v"]-ctrl["speed_ref"])
@@ -436,7 +448,7 @@ def analyze_window(db, info, start_s, end_s, target):
                 evidence("control_tracking","Control","所用规划点与控制参考速度存在差异",
                          f"控制 #{ctrl['seq']} 的参考速度 {ctrl['speed_ref']:.2f} m/s，匹配规划 #{frame['consumed_planning']['seq']} 同坐标点 {point['v']:.2f} m/s。",
                          None,ctrl,err)
-        actual,planned,predicted,geometry = clearances(db,frame,info,active_target,obs)
+        actual,planned,predicted,geometry = clearances(db,frame,info,active_target,obs,ego_geometry=ego_geometry)
         actions = [d["action"] for d in plan.get("decisions",[]) if active_target is None or d["id"]==active_target]
         rows.append({"t_s":t, "target_speed_mps": (obs or {}).get("speed_mps"),
                      "is_static": (projected or {}).get("is_static"), "prediction_error_m": errors.get(1),

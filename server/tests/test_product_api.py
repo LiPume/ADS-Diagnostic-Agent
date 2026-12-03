@@ -14,17 +14,19 @@ from apollo_store import ApolloStore
 from server import app as api
 from server import diagnosis
 from server.history import Reports
+from server.model_config import ModelConfigStore
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    # Use isolated history, jobs, uploads and indexes, even when live data is installed.
+    # Use isolated history, jobs, uploads, model configs and indexes, even when live data is installed.
     manager = api.ArchiveOnCompletion(api.run_job)
     monkeypatch.setattr(api, "jobs", manager)
     monkeypatch.setattr(
         api.original, "diagnosis_jobs", api.ArchiveOnCompletion(api.original.run_diagnosis_pipeline)
     )
     monkeypatch.setattr(api, "reports", Reports(tmp_path))
+    monkeypatch.setattr(api, "model_configs", ModelConfigStore(tmp_path))
     monkeypatch.setattr(api, "UPLOADS", tmp_path)
     monkeypatch.setattr(api, "MODEL_ENABLED", False)
     monkeypatch.setattr(api, "store", ApolloStore(tmp_path / "cache", tmp_path))

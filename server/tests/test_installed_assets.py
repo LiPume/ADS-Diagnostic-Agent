@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from server import app as api
 from server.history import Reports
+from server.model_config import ModelConfigStore
 
 
 @pytest.mark.skipif(
@@ -16,6 +17,7 @@ from server.history import Reports
 )
 def test_22_scene_workflows(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "reports", Reports(tmp_path))
+    monkeypatch.setattr(api, "model_configs", ModelConfigStore(tmp_path))
     monkeypatch.setattr(api, "MODEL_ENABLED", False)
     monkeypatch.setattr(api.original, "OPENAI_API_KEY", "")
     monkeypatch.setattr(api, "jobs", api.ArchiveOnCompletion(api.run_job))
