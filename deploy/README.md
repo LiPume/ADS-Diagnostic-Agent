@@ -1,0 +1,42 @@
+# DriveGuard 小范围演示部署
+
+部署脚本针对已有 Caddy 的 Linux 单机。当前入口使用现有 IP 证书和 443 的 /driveguard/ 路径。Caddy 在该路径内验证身份，再去除前缀转发。原股票 API 使用其原路径。以下是运维命令，当前执行证据见 notes.md。
+
+## 首次安装
+
+1. 用已有 SSH 管理入口确认主机身份、剩余内存、磁盘、18766 和拟用公网端口占用、股票服务、Caddyfile 和安全组。实际可用余量应覆盖单 worker、发布前数据库快照、新版环境及一个可回退版本。初始 systemd 限额为 750 MiB 和 0.9 核，目标机实测后调整。
+2. 将本目录的 bootstrap、activate、driveguard.service、server.env.example 和 Caddy.routes 复制到服务器专用暂存目录。设置 DG_PYTHON_ROOT 和 DG_UV 指向已核实的 Python 3.12 前缀与 uv 程序后，root 执行 bootstrap。脚本制作独立副本。若已指定演示密码，先私下用 caddy hash-password 生成 bcrypt 哈希，设置 DG_AUTH_HASH_FILE 指向该文件后再执行。它建立 driveguard 用户、独立状态目录、单元及密码文件，启用开机自启。既有安装会中止。
+3. 用服务器上的 sudoedit 编辑 /etc/driveguard/server.env。配置 ADS_PUBLIC_ORIGIN、OPENAI_API_KEY、OPENAI_BASE_URL、OPENAI_MODEL，并显式设 ADS_ENABLE_MODEL=1。文件属于 root，权限 0600，由 systemd 载入。管理员更改后执行 systemctl restart driveguard。演示访问身份仅能读取配置状态、公开模型名。使用指定密码时，服务器仅保留哈希。使用自动生成的密码时，root 通过 SSH 读取 /etc/driveguard/demo-password。访客用户名为 demo。
+4. 仅安装经确认可供导师访问及录屏的派生案例。Apollo 用 /var/lib/driveguard/apollo/sceneNN.sqlite、maps/sceneNN.json，并给 driveguard 读取权限。nuScenes 的授权素材、逐帧点云索引、视频和与授权列表匹配的 scenes.json 放在 /srv/driveguard/cases/public，供 Caddy 和后端读取。该目录专用于浏览器可读资产。原始 Record、历史调试数据、SQLite、API 配置及用户上传日志均应存放在静态根目录之外。
+5. 在 Mac 设置 DG_SSH 为复用香港 SSH 身份及主机指纹的包装脚本绝对路径。执行下节更新命令。首次从未推送的本地部署提交安装时加 DG_LOCAL_REF=1。程序健康后，root 执行 publish-edge。它先留存 /etc/caddy/Caddyfile 的带权限副本，校验候选配置，原子替换并 reload Caddy，再检查股票健康页和演示入口 401。备份路径由脚本输出。切换前要记录目标机 Caddyfile 的实际路径及 systemd 启动参数。
+6. 从外网运行 browser-smoke.cjs，再对正式诊断版本进行有界付费验收。记录模型调用、Token 和结果，验证报告及回跳、重启和股票健康接口后交付网址。
+
+## 更新与回滚
+
+从项目工作树执行。指定的正式版本须含此生产适配。版本更新不合并分支。
+
+```sh
+export DG_SSH="$PWD/.local/hk-ssh"
+./deploy/update <正式分支、标签或提交>
+"$DG_SSH" 'systemctl status driveguard --no-pager'
+"$DG_SSH" 'systemctl restart driveguard'
+"$DG_SSH" 'journalctl -u driveguard -n 40 --no-pager'
+"$DG_SSH" '/srv/driveguard/activate rollback'
+```
+
+更新脚本从 Git 解析版本，在 Mac 的独立临时目录安装锁定的前端依赖、生产构建，仅打包程序、锁文件、上游运行依赖与静态构建。服务端以 flock 排除并发更新，在新版专用环境安装依赖。切换前进入维护状态、停止本服务并备份状态库。失败后恢复上一版本和升级前状态，首次安装失败则保留维护状态。成功更新保留原案例、日志、报告、凭据和前一版。主动回退默认保留当前数据，跨不兼容数据库版本需要按升级前私有快照恢复。发布目录及状态备份保留在 /srv/driveguard，应按实际盘量检查；构建临时目录自动清理。
+
+共享反代回退时，若配置在本次部署后又被修改，仅撤销本次增加的独立 import。若部署后无其他变更，以 publish-edge 输出的备份替换 /etc/caddy/Caddyfile，运行 caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile，再执行 systemctl reload caddy 并复查股票健康接口。可单独执行 systemctl disable --now driveguard 关闭演示服务。
+
+## 演示边界与费用
+
+- Caddy Basic Auth 保护整个站点，包括资产和 WebSocket Upgrade。代理覆盖上游访客身份头，并移除 Basic 密码。后端仅监听 127.0.0.1:18766，逐项允许公开方法及路径，校验 Host 和浏览器 Origin。生产管理通过 SSH 和 root 环境文件。
+- 单进程最多运行一个付费任务，两个诊断入口共享限制。运行中的相同请求取得原任务。普通回放、逐帧诊断和离线 HINT 使用本地数据。仅主动启动的智能体诊断或整段道路诊断使用外部模型。
+- 默认每任务最多 6 次请求、每请求 2048 输出 Token、每任务合计 8192 输出 Token、每日 40 次。外发前在 SQLite 事务中占用每日调用次数。错误或响应缺失也计入已发送预算，服务商返回的实际 Token 单独登记。无 usage 的字段保留 NULL。北京时间零点切换每日额度，重启沿用账本。管理员可在服务器查看两张独立账本。
+
+```sh
+sqlite3 /var/lib/driveguard/state/demo_usage.sqlite3 'select day,count(*),count(total_tokens),sum(input_tokens),sum(output_tokens) from calls group by day;'
+```
+
+- 访客目前不能上传或修改日志、地图、模型及系统配置。资源压测和数据许可确认后再决定开放范围。
+- 生产浏览器烟测采用 DG_TEST_ORIGIN、DG_TEST_PASSWORD_FILE 两个环境变量，在已安装前端依赖的 Mac 执行 node deploy/browser-smoke.cjs。默认验证公开证书链。本机 127.0.0.1:18443 的夹具使用独立内部 CA。公网测试地址包含 /driveguard/。

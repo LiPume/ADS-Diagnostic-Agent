@@ -449,7 +449,8 @@ def run_hint_agent(
             raise AgentDiagnosisError("invalid_output", "模型引用了尚未返回给它的证据。")
         return parsed
 
-    with OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s, max_retries=0) as client:
+    with OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s, max_retries=0,
+                http_client=credentials.get("http_client")) as client:
         for step_idx in range(1, max_steps + 1):
             if cancelled():
                 raise InterruptedError("用户取消诊断")

@@ -1,0 +1,42 @@
+route {
+    import /etc/driveguard/caddy-auth
+    header X-Content-Type-Options nosniff
+    header Referrer-Policy same-origin
+    header X-Frame-Options DENY
+    header Cache-Control "private, no-store"
+    encode zstd gzip
+    request_body {
+        max_size 256KB
+    }
+    @maintenance file {
+        root /srv/driveguard
+        try_files /maintenance
+    }
+    respond @maintenance 503
+    @api path /api/* /ws
+    handle @api {
+        reverse_proxy 127.0.0.1:18766 {
+            header_up -Authorization
+            header_up X-DriveGuard-User {http.auth.user.id}
+        }
+    }
+    @case path_regexp ^/(scenes\.json|((scenes/[a-z0-9-]+/)?(sample\.mp4|(telemetry|perception|dataset-meta)\.json))|scenes/[a-z0-9-]+/lidar/(index\.json|frames/[0-9]+\.bin))$
+    handle @case {
+        root * /srv/driveguard/cases/public
+        file_server
+    }
+    handle /assets/* {
+        header Cache-Control "private, max-age=31536000, immutable"
+        root * /srv/driveguard/current/dist
+        file_server
+    }
+    handle {
+        root * /srv/driveguard/current/dist
+        @page {
+            not path *.*
+            header Accept *text/html*
+        }
+        rewrite @page /index.html
+        file_server
+    }
+}

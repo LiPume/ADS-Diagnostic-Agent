@@ -20,6 +20,9 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import anyio
+import httpx
+from contextlib import ExitStack
+from . import cloud
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -74,6 +77,7 @@ LIMIT = int(os.getenv("ADS_MAX_RECORD_BYTES", 8 * 1024**3))
 logger = logging.getLogger(__name__)
 
 # Real-time backend execution step & agent tool-call trace store (keyed by trace_token)
+paid_jobs = cloud.PaidJobs()
 _TRACE_LOCK = threading.Lock()
 _JOB_TRACES: dict[str, dict[str, Any]] = {}
 _JOB_TOKEN_BY_ID: dict[str, str] = {}
@@ -105,6 +109,12 @@ sync_upstream_model()
 
 
 def _resolve_active_credentials(profile_id: str | None = None) -> dict[str, Any] | None:
+    if cloud.DEMO:
+        if profile_id:
+            raise HTTPException(403, "演示环境由管理员指定模型。")
+        return ({"id": "demo", "provider": "演示模型", "api_key": MODEL[0], "base_url": MODEL[1],
+                 "model": MODEL[2], "timeout_s": 30, "max_tokens": cloud.limit("ADS_CALL_OUTPUT_TOKENS", 2048)}
+                if MODEL_ENABLED else None)
     try:
         creds = model_configs.resolve_runtime_credentials(profile_id)
     except (ValueError, OSError):
@@ -219,6 +229,9 @@ class ArchiveOnCompletion(DiagnosisJobManager):
     def _add_terminal(self, job_id):
         self._queued_models.pop(job_id, None)
         rec = self._jobs[job_id]
+        budget_error = ((_job_model.get() or {}).get("budget_job") or {}).get("error")
+        if rec.stage == "failed" and budget_error:
+            rec.error = budget_error
         if rec.stage == "complete" and rec.report and "imported" not in rec.report:
             try:
                 if "meta" in rec.report:  # Preserve the existing nuScenes ReportV2 response.
@@ -461,7 +474,12 @@ def run_job(scene_id, token, progress, cancelled):
             f"正在调用 {creds['provider']} / {creds['model']} 执行工具核验与根因推理",
         )
         try:
-            with store._connection(scene_id) as db:
+            with store._connection(scene_id) as db, ExitStack() as stack:
+                if cloud.DEMO:
+                    http = stack.enter_context(httpx.Client(transport=cloud.BudgetTransport(creds["budget_state"], job=creds["budget_job"])))
+                    creds = dict(creds, http_client=http)
+                    sys_settings = dict(sys_settings, max_agent_steps=min(cloud.limit("ADS_JOB_CALLS", 6),
+                                        sys_settings.get("max_agent_steps") or 6))
                 agent_result = run_hint_agent(
                     db=db,
                     info=meta,
@@ -607,7 +625,7 @@ class LocalBrowserOnly:
         await self.app(scope, receive, send)
 
 
-app.add_middleware(LocalBrowserOnly)
+app.add_middleware(cloud.PublicAPI if cloud.DEMO else LocalBrowserOnly)
 
 
 def _data_paths() -> dict[str, str]:
@@ -699,6 +717,8 @@ def catalog():
 
 @app.get("/api/v1/settings")
 def settings():
+    if cloud.DEMO:
+        return get_model_config()
     snap = model_configs.status_snapshot(data_paths=_data_paths())
     has_legacy = bool(MODEL_ENABLED and all(MODEL))
     return {
@@ -713,6 +733,11 @@ def settings():
 
 @app.get("/api/v1/model-config")
 def get_model_config():
+    if cloud.DEMO:
+        return {"status": "configured" if MODEL_ENABLED else "unconfigured",
+                "status_label": "模型已配置" if MODEL_ENABLED else "管理员尚未配置模型",
+                "model_enabled": bool(MODEL_ENABLED),
+                "active_profile": {"provider": "演示模型", "model": MODEL[2]} if MODEL_ENABLED else None}
     return model_configs.status_snapshot(data_paths=_data_paths())
 
 
@@ -924,7 +949,12 @@ def diagnose(scene_id: str, req: DiagnosisRequest):
     spec = req.model_dump()
     spec.update(end_s=end, run_nonce=time.time_ns())
     token = json.dumps(spec, sort_keys=True)
-    record = jobs.create(scene_id, token, force=True, credentials=creds)
+    if cloud.DEMO and creds:
+        identity = (scene_id, spec["start_s"], end, req.target_id)
+        record = paid_jobs.create(jobs, scene_id, token, creds, STATE, identity=identity)
+        token = record.data_version
+    else:
+        record = jobs.create(scene_id, token, force=True, credentials=creds)
     with _TRACE_LOCK:
         if len(_JOB_TOKEN_BY_ID) > 120:
             for k in list(_JOB_TOKEN_BY_ID.keys())[:40]:
@@ -1038,8 +1068,14 @@ def export(report_id: str):
 # Upstream routes retain their WebSocket behavior and ReportV2 schema.
 @app.post("/api/v1/diagnoses", status_code=202)
 def create_road_diagnosis(req: original.CreateDiagnosisRequest):
+    creds = _resolve_active_credentials()
+    if cloud.DEMO and creds:
+        if req.sceneKey not in {r["id"] for r in nuscenes.scenes(PUBLIC) if r["integrity"] == "complete"}:
+            raise HTTPException(404, "该道路案例尚未装入。")
+        return paid_jobs.create(original.diagnosis_jobs, req.sceneKey, req.dataVersion, creds, STATE,
+                                identity=(req.sceneKey, req.dataVersion), force=req.force).public_snapshot()
     return original.diagnosis_jobs.create(req.sceneKey, req.dataVersion, force=req.force,
-                                          credentials=_resolve_active_credentials()).public_snapshot()
+                                          credentials=creds).public_snapshot()
 
 
 @app.get("/health")
@@ -1058,7 +1094,8 @@ async def road_websocket(socket: WebSocket):
                 payload = await socket.receive_json()
                 frame = original.extract_frame(payload)
                 def diagnose_frame():
-                    return road_model.diagnose_frame(original, frame, _resolve_active_credentials(), model_configs)
+                    creds = None if cloud.DEMO else _resolve_active_credentials()
+                    return road_model.diagnose_frame(original, frame, creds, model_configs)
                 result = await run_in_threadpool(diagnose_frame)
                 await socket.send_json(result.model_dump())
             except (RuntimeError, HTTPException):

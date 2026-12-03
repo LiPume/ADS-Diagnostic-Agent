@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run on Mac. DG_SSH is a trusted SSH wrapper accepting the remote command as its argument.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+ref=${1:?usage: deploy/update GIT_REF}
+[[ $ref =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ ]]
+: "${DG_SSH:?set DG_SSH to the pinned host SSH wrapper}"
+cd "$repo"
+mkdir -p .local/releases
+if [[ ${DG_LOCAL_REF:-0} == 1 ]]; then
+    rev=$(git rev-parse --verify "$ref^{commit}")
+else
+    git fetch --no-tags origin "$ref"
+    rev=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+fi
+stage=$(mktemp -d "$repo/.local/releases/build.XXXXXXXX")
+trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$stage"' EXIT
+git archive "$rev" | tar -xf - -C "$stage"
+up=${AUTODRIVE_ROOT:-"$repo/upstream"}
+# Prepare from tracked upstream objects; exclude local overlays, credentials and case assets.
+git clone -q --no-checkout "$up" "$stage/upstream"
+git -C "$stage/upstream" checkout -q --detach 50de09110f7636a1756923258289ee93bf5d4383
+python3 "$stage/web/prepare.py" --upstream "$stage/upstream"
+python3 "$stage/deploy/prepare-frontend.py" "$stage/.local/frontend"
+front="$stage/.local/frontend"
+cache=${DG_NODE_CACHE:-}
+if [[ -n $cache && -r $cache/.product-deps && $(cat "$cache/.product-deps") == "$(shasum -a 256 "$front/package-lock.json" | awk '{print $1}')" ]]; then
+    cp -R "$cache" "$front/node_modules"
+else
+    (cd "$front" && npm ci --no-audit --no-fund)
+fi
+(cd "$front" && env -i PATH="$PATH" HOME="$HOME" VITE_DRIVEGUARD_DEMO=1 npm run build -- --base /driveguard/)
+unlink "$stage/.local/frontend/dist/scenes.json"
+pkg="$stage/package"
+mkdir -p "$pkg/upstream"
+cp "$stage/"*.py "$stage/requirements.lock" "$pkg/"
+cp -R "$stage/server" "$stage/.local/frontend/dist" "$pkg/"
+git -C "$stage/upstream" archive HEAD backend harness/src | tar -xf - -C "$pkg/upstream"
+printf '%s\n' "$rev" > "$pkg/REVISION"
+tar -czf "$stage/release.tgz" -C "$pkg" .
+"$DG_SSH" "/srv/driveguard/activate $rev" < "$stage/release.tgz"

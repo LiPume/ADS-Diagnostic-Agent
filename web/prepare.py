@@ -57,6 +57,15 @@ def prepare(upstream: Path, output: Path) -> None:
 
     # 2. Export reusable nuScenes types & canvas helpers from App.tsx while keeping App.test.ts 100% intact
     app = output / "src/App.tsx"
+    insert(app, '"ws://localhost:8080/ws"', 'window.location.origin.replace(/^http/, "ws") + "/ws"')
+    insert(app, '"http://localhost:8080"', "window.location.origin")
+    api = output / "src/features/diagnosis/api.ts"
+    insert(api,
+           '  if (!response.ok) throw new Error(`诊断任务${action}失败：HTTP ${response.status}`);',
+           """  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(typeof error?.detail === "string" ? error.detail : `诊断任务${action}失败：HTTP ${response.status}`);
+  }""")
     for target in (
         "type TelemetryFrame = {",
         "type PerceptionObject = {",

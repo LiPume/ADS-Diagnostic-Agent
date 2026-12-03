@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Insert only the DriveGuard handle in the verified Stock Radar IP site.
+set -euo pipefail
+cfg=/etc/caddy/Caddyfile
+site=/etc/driveguard/site.caddy
+exec 9>/etc/driveguard/publish.lock
+flock -n 9
+systemctl is-active --quiet driveguard
+curl -fsS --max-time 5 http://127.0.0.1:18766/health >/dev/null
+stock=https://8.217.211.34
+curl -fsS --max-time 8 "$stock/api/v1/health" >/dev/null
+if grep -Fq "import $site" "$cfg"; then echo 'DriveGuard site already imported'; exit 0; fi
+umask 027
+cat > "$site" <<'SITE'
+redir /driveguard /driveguard/ 308
+handle_path /driveguard/* {
+    import /etc/driveguard/Caddy.routes
+}
+SITE
+chgrp caddy "$site"
+backup=$(mktemp -d /etc/driveguard/caddy-backup.XXXXXXXX)
+cp -p "$cfg" "$backup/Caddyfile"
+candidate=$(mktemp /etc/caddy/driveguard-candidate.XXXXXXXX)
+trap 'test ! -e "$candidate" || unlink "$candidate"' EXIT
+cp -p "$cfg" "$candidate"
+python3 - "$candidate" <<'PY'
+import sys
+from pathlib import Path
+p=Path(sys.argv[1])
+text=p.read_text()
+anchor='\thandle /tls-check {'
+if text.count(anchor)!=1 or text.count('8.217.211.34 {')!=1:
+    raise SystemExit("Unexpected shared Caddyfile; inspect structure before inserting DriveGuard route")
+p.write_text(text.replace(anchor,'\timport /etc/driveguard/site.caddy\n'+anchor))
+PY
+caddy validate --adapter caddyfile --config "$candidate"
+cmp -s "$cfg" "$backup/Caddyfile"
+mv "$candidate" "$cfg"
+rollback_edge() {
+    cp -p "$backup/Caddyfile" "$cfg"
+    systemctl reload caddy
+    echo "Restored $backup/Caddyfile" >&2
+    exit 1
+}
+trap rollback_edge ERR
+systemctl reload caddy
+curl -fsS --retry 2 --max-time 8 "$stock/api/v1/health" >/dev/null
+test "$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "$stock/driveguard/")" = 401
+trap - ERR
+echo "Caddy backup: $backup/Caddyfile"

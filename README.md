@@ -53,3 +53,5 @@
 - **使用与操作**：[完整操作说明书](docs/操作说明.md) · [软著/交付 Word 操作说明书](docs/界面操作与验收说明.docx)
 - **部署与数据**：[本机部署与配置指南](docs/deployment.md) · [Apollo 案例与数据规范](docs/APOLLO.md)
 - **实测验收与权属**：[端到端验收记录（测试 A–F 与 HINT 算法对照）](docs/acceptance.md) · [项目验收与演示流程](docs/项目验收.md) · [权属核查](docs/权属核查.md)
+
+服务器演示的访问保护、费用上限、更新和回退操作见[部署说明](deploy/README.md)。

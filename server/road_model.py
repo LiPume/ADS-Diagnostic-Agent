@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import httpx
 from openai import OpenAI
 
+from .cloud import BudgetTransport
 from .model_config import classify_openai_error
 
 
@@ -30,7 +31,8 @@ def provider_session(creds, ledger, purpose, scene):
                 pass
 
     try:
-        with httpx.Client(event_hooks={"request": [mark_attempt], "response": [observe]}) as http:
+        transport = BudgetTransport(creds["budget_state"], job=creds["budget_job"]) if "budget_state" in creds else None
+        with httpx.Client(transport=transport, event_hooks={"request": [mark_attempt], "response": [observe]}) as http:
             with OpenAI(api_key=creds["api_key"], base_url=creds["base_url"], timeout=creds["timeout_s"],
                         http_client=http, max_retries=0) as client:
                 yield client

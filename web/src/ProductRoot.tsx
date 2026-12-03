@@ -164,11 +164,14 @@ function resolveLidarFrameUrl(indexFile: string, frameFile: string): string {
   return new URL(frameFile, new URL(indexFile, window.location.origin)).toString();
 }
 
+const cloudDemo = import.meta.env.VITE_DRIVEGUARD_DEMO === "1";
+
 export default function ProductRoot() {
   const initialParams = useMemo(() => new URLSearchParams(window.location.search), []);
   const initialSourceParam = initialParams.get("source");
   const initialSceneParam = initialParams.get("scene");
   const openDirectly = Boolean(
+    cloudDemo ||
     initialSourceParam === "nuscenes" ||
       initialSourceParam === "apollo" ||
       initialSceneParam ||
@@ -260,9 +263,7 @@ export default function ProductRoot() {
     tab: "model" | "usage" | "system";
   }>({ open: false, tab: "model" });
 
-  const [roadManifestScenes, setRoadManifestScenes] = useState<SceneManifestEntry[]>([
-    LEGACY_ROAD_SCENE,
-  ]);
+  const [roadManifestScenes, setRoadManifestScenes] = useState<SceneManifestEntry[]>(cloudDemo ? [] : [LEGACY_ROAD_SCENE]);
   const [dataVersion, setDataVersion] = useState("manifest-v1");
   const apiCatalog = useResource<{ scenes: Scene[] }>("scenes", catalogRevision);
   const modelConfigRes = useResource<ModelConfigSnapshot>(
@@ -294,6 +295,9 @@ export default function ProductRoot() {
         if (!active || !manifest.scenes?.length) return;
         const mapped: SceneManifestEntry[] = manifest.scenes.map((s) => ({
           ...s,
+          ...(cloudDemo ? Object.fromEntries(Object.entries(s)
+            .filter(([key, value]) => key.endsWith("File") && typeof value === "string")
+            .map(([key, value]) => [key, import.meta.env.BASE_URL + String(value).replace(/^\//, "")])) : {}),
           sourceKind: "nuscenes",
           category: "real_road",
         }));
@@ -374,7 +378,8 @@ export default function ProductRoot() {
     () =>
       allUnifiedScenes.find((s) => s.id === selectedSceneId) ??
       allUnifiedScenes[0] ??
-      LEGACY_ROAD_SCENE,
+      (cloudDemo ? {...LEGACY_ROAD_SCENE, id: "demo-straight", sourceKind: "apollo" as const,
+        label: "自制合成演示 · 直道跟车", videoFile: ""} : LEGACY_ROAD_SCENE),
     [allUnifiedScenes, selectedSceneId],
   );
 
@@ -1653,7 +1658,7 @@ export default function ProductRoot() {
       diagnosisMode={diagnosisMode}
       onDiagnosisModeChange={handleDiagnosisModeChange}
       modelSnapshot={modelSnapshot}
-      onOpenModelSettings={(tab = "model") => setSettingsModal({ open: true, tab })}
+      onOpenModelSettings={cloudDemo ? undefined : (tab = "model") => setSettingsModal({ open: true, tab })}
       jobState={apolloDiagJob}
       onStart={() => startApolloDiagnosis()}
       onStartOffline={() => startApolloDiagnosis("offline")}
@@ -1764,14 +1769,14 @@ export default function ProductRoot() {
         <button
           type="button"
           className="scene-import-btn scene-import-btn--primary"
-          disabled={importJob.active}
+          disabled={importJob.active || cloudDemo}
           onClick={() => fileInputRef.current?.click()}
           data-testid="import-my-log-btn"
         >
           <Upload size={15} aria-hidden="true" />
           {importJob.active
             ? `解析中 (${importJob.job?.percent ?? 0}%)`
-            : "导入我的日志"}
+            : cloudDemo ? "共享演示环境暂未开放上传" : "导入我的日志"}
         </button>
         <button
           type="button"
@@ -1867,10 +1872,10 @@ export default function ProductRoot() {
 
   const navExtraActions = (
     <>
-      <ModelStatusPill
+      {cloudDemo ? <span>{modelSnapshot?.status_label ?? "读取模型状态中"}</span> : <ModelStatusPill
         snapshot={modelSnapshot}
         onClick={() => setSettingsModal({ open: true, tab: "model" })}
-      />
+      />}
       <UnifiedReportArchive
         sceneId={selectedEntry.id}
         sceneSource={isApollo ? "apollo" : "nuscenes"}
@@ -2135,7 +2140,7 @@ export default function ProductRoot() {
           />
         )}
 
-        <ModelSettingsModal
+        {!cloudDemo && <ModelSettingsModal
           open={settingsModal.open}
           initialTab={settingsModal.tab}
           snapshot={modelSnapshot}
@@ -2144,7 +2149,7 @@ export default function ProductRoot() {
             setModelSnapshotOverride(next);
             bumpModelConfigRevision((v) => v + 1);
           }}
-        />
+        />}
       </>
     );
 
