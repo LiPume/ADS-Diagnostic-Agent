@@ -1,0 +1,44 @@
+.apollo-3d-stage { container-type: inline-size; }
+.apollo-3d-stage .apollo-focus-id {
+  position: absolute; top: 0; left: 0; pointer-events: none;
+  border-radius: 3px; padding: 1px 4px; color: #ffe09a;
+  background: rgb(8 20 26 / 82%); font: 600 10px/1.3 system-ui;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.apollo-3d-stage .apollo-3d-hud-bottom {
+  display: grid; gap: 3px; font-variant-numeric: tabular-nums;
+}
+.apollo-3d-stage .apollo-3d-actor-strip {
+  display: flex; flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none;
+  box-sizing: border-box; height: 28px; padding: 0 6px; gap: 4px;
+  width: max-content; max-width: 100%; white-space: nowrap;
+}
+.apollo-3d-stage .apollo-3d-actor-strip > * { flex: 0 0 auto; }
+.apollo-3d-stage .apollo-3d-actor-strip button { min-height: 21px; min-width: 5ch; }
+.apollo-3d-stage .apollo-3d-hud-card { padding: 5px 8px; gap: 3px; min-width: 0; }
+.apollo-3d-stage .apollo-3d-hud-row {
+  display: grid; grid-template-columns: minmax(6ch,.65fr) minmax(9ch,1.25fr) minmax(12ch,2fr) minmax(8ch,1fr);
+  align-items: center; gap: 5px; white-space: nowrap;
+}
+.apollo-3d-stage .apollo-3d-hud-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.apollo-3d-stage .apollo-3d-target-pill, .apollo-3d-stage .apollo-3d-pin-btn { justify-content: center; }
+.apollo-3d-stage .apollo-3d-horizon { display: grid; grid-template-columns: 6.6em minmax(0,1fr); gap: 4px; }
+.apollo-3d-stage .apollo-3d-horizon input[type=range] { width: 100%; min-width: 0; margin: 0; }
+.apollo-3d-stage .apollo-3d-mode-select { width: 100%; }
+.apollo-3d-stage .apollo-3d-hud-metrics {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 0 9px; line-height: 1.45;
+}
+.apollo-3d-stage .apollo-3d-hud-metrics > span {
+  display: flex; align-items: baseline; justify-content: space-between; min-width: 0;
+  height: 1.5em; gap: 3px; white-space: nowrap; color: #9cc1c9; font-size: 12px;
+}
+.apollo-3d-stage .apollo-3d-hud-metrics b {
+  color: #e3f1f1; overflow: hidden; text-overflow: ellipsis; text-align: right;
+}
+@container (max-width: 490px) {
+  .apollo-3d-stage .apollo-3d-hud-bottom { left: 5px; right: 5px; bottom: 5px; }
+  .apollo-3d-stage .apollo-3d-hud-row { grid-template-columns: 5.7em minmax(0,1fr) minmax(10ch,1.3fr); }
+  .apollo-3d-stage .apollo-3d-mode-select:disabled { visibility: hidden; }
+  .apollo-3d-stage .apollo-3d-mode-select { grid-column: 1; grid-row: 2; }
+  .apollo-3d-stage .apollo-3d-hud-metrics { gap: 0 5px; }
+}

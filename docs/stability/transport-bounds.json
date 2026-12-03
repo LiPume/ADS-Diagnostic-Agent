@@ -1,0 +1,690 @@
+{
+  "browser": "158.0.8127.91",
+  "bounds": [
+    {
+      "width": 1200,
+      "height": 816,
+      "screen": "live",
+      "frame": [
+        61,
+        539.484375
+      ],
+      "windowRight": 529.484375,
+      "buttonTextFits": true,
+      "horizonWidth": 69.3125,
+      "hudFontPx": 12,
+      "controls": [
+        {
+          "control": "暂停回放",
+          "x": 71,
+          "right": 101.09375,
+          "inside": true
+        },
+        {
+          "control": "上一个异常事件",
+          "x": 107.09375,
+          "right": 137.1875,
+          "inside": true
+        },
+        {
+          "control": "下一个异常事件",
+          "x": 143.1875,
+          "right": 173.28125,
+          "inside": true
+        },
+        {
+          "control": "上一帧",
+          "x": 179.28125,
+          "right": 209.375,
+          "inside": true
+        },
+        {
+          "control": "下一帧",
+          "x": 215.375,
+          "right": 245.46875,
+          "inside": true
+        },
+        {
+          "control": "当前回放进度",
+          "x": 277.671875,
+          "right": 404.484375,
+          "inside": true
+        },
+        {
+          "control": "",
+          "x": 71,
+          "right": 404.484375,
+          "inside": true
+        },
+        {
+          "control": "回放倍速",
+          "x": 476.484375,
+          "right": 529.484375,
+          "inside": true
+        },
+        {
+          "control": "窗口 0.0–25.4s",
+          "x": 410.484375,
+          "right": 529.484375,
+          "inside": true
+        }
+      ]
+    },
+    {
+      "width": 1200,
+      "height": 816,
+      "screen": "diagnosis",
+      "frame": [
+        61,
+        635.578125
+      ],
+      "windowRight": 625.578125,
+      "buttonTextFits": true,
+      "hudFontPx": 12,
+      "controls": [
+        {
+          "control": "暂停回放",
+          "x": 71,
+          "right": 101.09375,
+          "inside": true
+        },
+        {
+          "control": "上一个异常事件",
+          "x": 107.09375,
+          "right": 137.1875,
+          "inside": true
+        },
+        {
+          "control": "下一个异常事件",
+          "x": 143.1875,
+          "right": 173.28125,
+          "inside": true
+        },
+        {
+          "control": "上一帧",
+          "x": 179.28125,
+          "right": 209.375,
+          "inside": true
+        },
+        {
+          "control": "下一帧",
+          "x": 215.375,
+          "right": 245.46875,
+          "inside": true
+        },
+        {
+          "control": "当前回放进度",
+          "x": 373.765625,
+          "right": 500.578125,
+          "inside": true
+        },
+        {
+          "control": "",
+          "x": 71,
+          "right": 500.578125,
+          "inside": true
+        },
+        {
+          "control": "回放倍速",
+          "x": 572.578125,
+          "right": 625.578125,
+          "inside": true
+        },
+        {
+          "control": "窗口 0.0–25.4s",
+          "x": 506.578125,
+          "right": 625.578125,
+          "inside": true
+        }
+      ]
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "screen": "live",
+      "frame": [
+        65,
+        576
+      ],
+      "windowRight": 566,
+      "buttonTextFits": true,
+      "horizonWidth": 92.84375,
+      "hudFontPx": 12,
+      "controls": [
+        {
+          "control": "暂停回放",
+          "x": 75,
+          "right": 105.09375,
+          "inside": true
+        },
+        {
+          "control": "上一个异常事件",
+          "x": 111.09375,
+          "right": 141.1875,
+          "inside": true
+        },
+        {
+          "control": "下一个异常事件",
+          "x": 147.1875,
+          "right": 177.28125,
+          "inside": true
+        },
+        {
+          "control": "上一帧",
+          "x": 183.28125,
+          "right": 213.375,
+          "inside": true
+        },
+        {
+          "control": "下一帧",
+          "x": 219.375,
+          "right": 249.46875,
+          "inside": true
+        },
+        {
+          "control": "当前回放进度",
+          "x": 314.1875,
+          "right": 441,
+          "inside": true
+        },
+        {
+          "control": "",
+          "x": 75,
+          "right": 441,
+          "inside": true
+        },
+        {
+          "control": "回放倍速",
+          "x": 513,
+          "right": 566,
+          "inside": true
+        },
+        {
+          "control": "窗口 0.0–25.4s",
+          "x": 447,
+          "right": 566,
+          "inside": true
+        }
+      ]
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "screen": "diagnosis",
+      "frame": [
+        65,
+        678.59375
+      ],
+      "windowRight": 668.59375,
+      "buttonTextFits": true,
+      "hudFontPx": 12,
+      "controls": [
+        {
+          "control": "暂停回放",
+          "x": 75,
+          "right": 105.09375,
+          "inside": true
+        },
+        {
+          "control": "上一个异常事件",
+          "x": 111.09375,
+          "right": 141.1875,
+          "inside": true
+        },
+        {
+          "control": "下一个异常事件",
+          "x": 147.1875,
+          "right": 177.28125,
+          "inside": true
+        },
+        {
+          "control": "上一帧",
+          "x": 183.28125,
+          "right": 213.375,
+          "inside": true
+        },
+        {
+          "control": "下一帧",
+          "x": 219.375,
+          "right": 249.46875,
+          "inside": true
+        },
+        {
+          "control": "当前回放进度",
+          "x": 416.78125,
+          "right": 543.59375,
+          "inside": true
+        },
+        {
+          "control": "",
+          "x": 75,
+          "right": 543.59375,
+          "inside": true
+        },
+        {
+          "control": "回放倍速",
+          "x": 615.59375,
+          "right": 668.59375,
+          "inside": true
+        },
+        {
+          "control": "窗口 0.0–25.4s",
+          "x": 549.59375,
+          "right": 668.59375,
+          "inside": true
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "screen": "live",
+      "frame": [
+        73,
+        648.125
+      ],
+      "windowRight": 638.125,
+      "buttonTextFits": true,
+      "horizonWidth": 135.171875,
+      "hudFontPx": 12,
+      "controls": [
+        {
+          "control": "暂停回放",
+          "x": 83,
+          "right": 113.09375,
+          "inside": true
+        },
+        {
+          "control": "上一个异常事件",
+          "x": 119.09375,
+          "right": 149.1875,
+          "inside": true
+        },
+        {
+          "control": "下一个异常事件",
+          "x": 155.1875,
+          "right": 185.28125,
+          "inside": true
+        },
+        {
+          "control": "上一帧",
+          "x": 191.28125,
+          "right": 221.375,
+          "inside": true
+        },
+        {
+          "control": "下一帧",
+          "x": 227.375,
+          "right": 257.46875,
+          "inside": true
+        },
+        {
+          "control": "当前回放进度",
+          "x": 386.3125,
+          "right": 513.125,
+          "inside": true
+        },
+        {
+          "control": "",
+          "x": 83,
+          "right": 513.125,
+          "inside": true
+        },
+        {
+          "control": "回放倍速",
+          "x": 585.125,
+          "right": 638.125,
+          "inside": true
+        },
+        {
+          "control": "窗口 0.0–25.4s",
+          "x": 519.125,
+          "right": 638.125,
+          "inside": true
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "screen": "diagnosis",
+      "frame": [
+        73,
+        763.546875
+      ],
+      "windowRight": 753.546875,
+      "buttonTextFits": true,
+      "hudFontPx": 12,
+      "controls": [
+        {
+          "control": "暂停回放",
+          "x": 83,
+          "right": 113.09375,
+          "inside": true
+        },
+        {
+          "control": "上一个异常事件",
+          "x": 119.09375,
+          "right": 149.1875,
+          "inside": true
+        },
+        {
+          "control": "下一个异常事件",
+          "x": 155.1875,
+          "right": 185.28125,
+          "inside": true
+        },
+        {
+          "control": "上一帧",
+          "x": 191.28125,
+          "right": 221.375,
+          "inside": true
+        },
+        {
+          "control": "下一帧",
+          "x": 227.375,
+          "right": 257.46875,
+          "inside": true
+        },
+        {
+          "control": "当前回放进度",
+          "x": 501.734375,
+          "right": 628.546875,
+          "inside": true
+        },
+        {
+          "control": "",
+          "x": 83,
+          "right": 628.546875,
+          "inside": true
+        },
+        {
+          "control": "回放倍速",
+          "x": 700.546875,
+          "right": 753.546875,
+          "inside": true
+        },
+        {
+          "control": "窗口 0.0–25.4s",
+          "x": 634.546875,
+          "right": 753.546875,
+          "inside": true
+        }
+      ]
+    },
+    {
+      "width": 1470,
+      "height": 859,
+      "screen": "live",
+      "frame": [
+        74.5,
+        662.046875
+      ],
+      "windowRight": 652.046875,
+      "buttonTextFits": true,
+      "horizonWidth": 141.03125,
+      "hudFontPx": 12,
+      "controls": [
+        {
+          "control": "暂停回放",
+          "x": 84.5,
+          "right": 114.59375,
+          "inside": true
+        },
+        {
+          "control": "上一个异常事件",
+          "x": 120.59375,
+          "right": 150.6875,
+          "inside": true
+        },
+        {
+          "control": "下一个异常事件",
+          "x": 156.6875,
+          "right": 186.78125,
+          "inside": true
+        },
+        {
+          "control": "上一帧",
+          "x": 192.78125,
+          "right": 222.875,
+          "inside": true
+        },
+        {
+          "control": "下一帧",
+          "x": 228.875,
+          "right": 258.96875,
+          "inside": true
+        },
+        {
+          "control": "当前回放进度",
+          "x": 400.234375,
+          "right": 527.046875,
+          "inside": true
+        },
+        {
+          "control": "",
+          "x": 84.5,
+          "right": 527.046875,
+          "inside": true
+        },
+        {
+          "control": "回放倍速",
+          "x": 599.046875,
+          "right": 652.046875,
+          "inside": true
+        },
+        {
+          "control": "窗口 0.0–25.4s",
+          "x": 533.046875,
+          "right": 652.046875,
+          "inside": true
+        }
+      ]
+    },
+    {
+      "width": 1470,
+      "height": 859,
+      "screen": "diagnosis",
+      "frame": [
+        74.5,
+        779.953125
+      ],
+      "windowRight": 769.953125,
+      "buttonTextFits": true,
+      "hudFontPx": 12,
+      "controls": [
+        {
+          "control": "暂停回放",
+          "x": 84.5,
+          "right": 114.59375,
+          "inside": true
+        },
+        {
+          "control": "上一个异常事件",
+          "x": 120.59375,
+          "right": 150.6875,
+          "inside": true
+        },
+        {
+          "control": "下一个异常事件",
+          "x": 156.6875,
+          "right": 186.78125,
+          "inside": true
+        },
+        {
+          "control": "上一帧",
+          "x": 192.78125,
+          "right": 222.875,
+          "inside": true
+        },
+        {
+          "control": "下一帧",
+          "x": 228.875,
+          "right": 258.96875,
+          "inside": true
+        },
+        {
+          "control": "当前回放进度",
+          "x": 518.140625,
+          "right": 644.953125,
+          "inside": true
+        },
+        {
+          "control": "",
+          "x": 84.5,
+          "right": 644.953125,
+          "inside": true
+        },
+        {
+          "control": "回放倍速",
+          "x": 716.953125,
+          "right": 769.953125,
+          "inside": true
+        },
+        {
+          "control": "窗口 0.0–25.4s",
+          "x": 650.953125,
+          "right": 769.953125,
+          "inside": true
+        }
+      ]
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "screen": "live",
+      "frame": [
+        97,
+        865.390625
+      ],
+      "windowRight": 855.390625,
+      "buttonTextFits": true,
+      "horizonWidth": 236.5625,
+      "hudFontPx": 12,
+      "controls": [
+        {
+          "control": "暂停回放",
+          "x": 107,
+          "right": 137.09375,
+          "inside": true
+        },
+        {
+          "control": "上一个异常事件",
+          "x": 143.09375,
+          "right": 173.1875,
+          "inside": true
+        },
+        {
+          "control": "下一个异常事件",
+          "x": 179.1875,
+          "right": 209.28125,
+          "inside": true
+        },
+        {
+          "control": "上一帧",
+          "x": 215.28125,
+          "right": 245.375,
+          "inside": true
+        },
+        {
+          "control": "下一帧",
+          "x": 251.375,
+          "right": 281.46875,
+          "inside": true
+        },
+        {
+          "control": "当前回放进度",
+          "x": 603.578125,
+          "right": 730.390625,
+          "inside": true
+        },
+        {
+          "control": "",
+          "x": 107,
+          "right": 730.390625,
+          "inside": true
+        },
+        {
+          "control": "回放倍速",
+          "x": 802.390625,
+          "right": 855.390625,
+          "inside": true
+        },
+        {
+          "control": "窗口 0.0–25.4s",
+          "x": 736.390625,
+          "right": 855.390625,
+          "inside": true
+        }
+      ]
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "screen": "diagnosis",
+      "frame": [
+        97,
+        1019.46875
+      ],
+      "windowRight": 1009.46875,
+      "buttonTextFits": true,
+      "hudFontPx": 12,
+      "controls": [
+        {
+          "control": "暂停回放",
+          "x": 107,
+          "right": 137,
+          "inside": true
+        },
+        {
+          "control": "上一个异常事件",
+          "x": 144,
+          "right": 172,
+          "inside": true
+        },
+        {
+          "control": "下一个异常事件",
+          "x": 179,
+          "right": 207,
+          "inside": true
+        },
+        {
+          "control": "上一帧",
+          "x": 214,
+          "right": 243,
+          "inside": true
+        },
+        {
+          "control": "下一帧",
+          "x": 250,
+          "right": 279,
+          "inside": true
+        },
+        {
+          "control": "当前回放进度",
+          "x": 286,
+          "right": 408.8125,
+          "inside": true
+        },
+        {
+          "control": "",
+          "x": 415.8125,
+          "right": 767.46875,
+          "inside": true
+        },
+        {
+          "control": "回放倍速",
+          "x": 774.46875,
+          "right": 827.46875,
+          "inside": true
+        },
+        {
+          "control": "窗口 0.0–25.4s",
+          "x": 834.46875,
+          "right": 1009.46875,
+          "inside": true
+        }
+      ]
+    }
+  ]
+}

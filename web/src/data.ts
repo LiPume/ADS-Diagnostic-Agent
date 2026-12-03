@@ -65,9 +65,9 @@ export type UsageSummary = {
     total_calls: number;
     success_calls: number;
     failed_calls: number;
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
+    prompt_tokens: N;
+    completion_tokens: N;
+    total_tokens: N;
   };
   records: UsageRecord[];
 };
@@ -218,6 +218,7 @@ export type DownstreamChain = {
   prediction_seq: N;
   prediction_t_s: number;
   directly_consumed: boolean;
+  ambiguous?: boolean;
   planning_consumers: DownstreamPlanningConsumer[];
   nearest_consumed?: {
     prediction_seq: N;
@@ -303,6 +304,7 @@ export type ReceiptLink = {
 };
 
 export type Frame = {
+  adjacent_frames?: { topic: string; prev_s: N; next_s: N };
   t_s: number;
   ego: Ego | null;
   trail: Point[];
@@ -516,11 +518,13 @@ export type Scene = {
 export type Evidence = Event & { id: string; skill?: string };
 
 export type StlRuleResult = {
+  coverage?: { total_frames: number; decidable_frames: number; window_covered: boolean };
   name: string;
   title: string;
   formula: string;
   kind: string;
   status: string;
+  verdict?: "PASS" | "FAIL" | "UNKNOWN" | "NOT_APPLICABLE";
   applicable: boolean;
   reason?: string | null;
   violated: boolean | null;
@@ -529,7 +533,36 @@ export type StlRuleResult = {
   first_violation_ns?: string | null;
 };
 
+export function stlVerdict(rule: Pick<StlRuleResult, "verdict" | "applicable" | "violated">) {
+  if (rule.verdict) return rule.verdict;
+  if (rule.applicable === false) return "NOT_APPLICABLE";
+  if (rule.violated === true) return "FAIL";
+  if (rule.violated === false) return "PASS";
+  return "UNKNOWN";
+}
+
+export function stlReportStatus(rule: Pick<StlRuleResult, "verdict" | "applicable" | "violated" | "coverage">) {
+  const verdict = stlVerdict(rule);
+  if (verdict !== "UNKNOWN") return verdict;
+  const c = rule.coverage;
+  if (!c || !c.decidable_frames) return "UNKNOWN";
+  // All recorded samples decided and no FAIL witness. The requested window can still be UNKNOWN.
+  return c.decidable_frames === c.total_frames ? "SAMPLE_PASS" : "PARTIAL";
+}
+
+export function stlReportDetail(rule: StlRuleResult) {
+  const status = stlReportStatus(rule);
+  if (status === "NOT_APPLICABLE") return rule.reason ?? "缺少规约所需条件";
+  if (status === "PARTIAL" && rule.coverage) {
+    const unit = rule.name === "RED_LIGHT_COMPLIANCE" ? "段" : "帧";
+    return `${rule.coverage.decidable_frames}/${rule.coverage.total_frames} ${unit}可判，已查部分无违规`;
+  }
+  if (status === "UNKNOWN") return rule.reason ?? "缺少判定依据";
+  return "—";
+}
+
 export type StlMonitorResult = {
+  sample_span?: { start_s: number; end_s: number; gap_count: number } | null;
   engine: string;
   applicable: boolean;
   reason?: string | null;
@@ -585,11 +618,11 @@ export type AgentDiagnosisResult = {
   status: string;
   provider: string;
   model: string;
-  profile_id: string;
+  profile_id?: string;
   root_cause_module: string | null;
-  confidence: number;
+  confidence: N;
   conclusion: string;
-  rationale: string;
+  rationale?: string;
   causal_chain: {
     stage: string;
     module: string;
@@ -597,7 +630,7 @@ export type AgentDiagnosisResult = {
     evidence_ids: string[];
   }[];
   evidence_ids: string[];
-  recommendations: string[];
+  recommendations?: string[];
   limitations: string[];
   tool_calls: AgentToolCall[];
   llm_calls: {
@@ -609,10 +642,10 @@ export type AgentDiagnosisResult = {
   }[];
   usage: {
     calls: number;
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
-    total_latency_ms: number;
+    prompt_tokens: N;
+    completion_tokens: N;
+    total_tokens: N;
+    total_latency_ms?: number;
   };
 };
 
@@ -640,7 +673,7 @@ export type Report = {
   conclusion_status?: string;
   window: { start_s: number; end_s: number; target_id: N };
   scene: Scene;
-  candidates: { module: string; evidence_ids: string[]; role?: string; score?: number }[];
+  candidates: { module: string; evidence_ids: string[]; role?: string; score?: N }[];
   evidence: Evidence[];
   recommendations: string[];
   limitations: string[];
@@ -760,11 +793,8 @@ export function useJob<T>() {
     controller.active?.abort();
     if (!job) return;
     try {
-      setJob(
-        await request<Job<T>>("jobs/" + encodeURIComponent(job.jobId), {
-          method: "DELETE",
-        }),
-      );
+      const cancelled = await request<Job<T>>("jobs/" + encodeURIComponent(job.jobId), { method: "DELETE" });
+      setJob((current) => current?.jobId === job.jobId ? cancelled : current);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -817,7 +847,7 @@ export function useResource<T>(path: string | null, revision = 0) {
     if (!path) return;
     const abort = new AbortController();
     request<T>(path, { signal: abort.signal }).then(
-      (value) => setState({ path, value }),
+      (value) => { if (!abort.signal.aborted) setState({ path, value }); },
       (e) =>
         !abort.signal.aborted &&
         setState({ path, error: e instanceof Error ? e.message : String(e) }),
@@ -838,6 +868,21 @@ export function useDialog(
     if (!open && dialog.open) dialog.close();
   }, [open, ref]);
 }
+
+export const speedKmh = (speedMps: N | undefined): N =>
+  typeof speedMps === "number" && Number.isFinite(speedMps) ? speedMps * 3.6 : null;
+
+export const formatSpeed = (speedMps: N | undefined) => fmt(speedKmh(speedMps), 1, " km/h");
+
+// Evidence also contains routine actions, receipt gaps and successful tool observations.
+const anomalySources = new Set([
+  "prediction_static_motion", "prediction_moving_empty", "prediction_probability", "prediction_error",
+  "prediction_status", "prediction_output_integrity", "prediction_timeliness",
+  "planning_status", "planning_estop", "planning_empty_trajectory", "planning_accel_bounds",
+  "planning_time_order", "planning_stop_near_violation", "missing_input",
+  "control_actuation", "control_tracking", "control_lateral_error", "live_stl_violation",
+]);
+export const isAnomaly = (event: Event) => anomalySources.has(event.source);
 
 export const fmt = (v: N | undefined, digits = 2, unit = "") =>
   typeof v === "number" && Number.isFinite(v)
@@ -1025,7 +1070,7 @@ export function interpolateMotionAt(
     const idx = binarySearchTrack(egoTrack, tS);
     const a = egoTrack[idx];
     const b = egoTrack[Math.min(idx + 1, egoTrack.length - 1)];
-    if (Math.abs(tS - a.t_s) <= 0.55) {
+    if (tS >= a.t_s && tS - a.t_s <= 0.55) {
       const gap = b.t_s - a.t_s;
       if (gap > 1e-4 && gap <= 0.55 && tS >= a.t_s && tS <= b.t_s) {
         const u = (tS - a.t_s) / gap;
@@ -1063,11 +1108,11 @@ export function interpolateMotionAt(
   for (const obs of Object.values(env.motion.obstacles)) {
     const tr = obs.track;
     if (!tr.length) continue;
-    if (tS < tr[0].t_s - 0.15 || tS > tr[tr.length - 1].t_s + 0.25) continue;
+    if (tS < tr[0].t_s || tS > tr[tr.length - 1].t_s + 0.25) continue;
     const idx = binarySearchTrack(tr, tS);
     const a = tr[idx];
     const b = tr[Math.min(idx + 1, tr.length - 1)];
-    if (Math.abs(tS - a.t_s) > 0.45 && Math.abs(tS - b.t_s) > 0.45) continue;
+    if (tS - a.t_s > 0.5) continue;
     const gap = b.t_s - a.t_s;
     let x = a.x;
     let y = a.y;

@@ -606,9 +606,13 @@ def test_agent_tool_calling_and_strict_failure_never_impersonates_rules(isolated
     monkeypatch.setattr(hint_agent, "OpenAI", BadEvidenceClient)
     diag_bad = client.post(f"/api/v1/scenes/{sid}/diagnoses", json={"mode": "agent"})
     failed = _wait_job(client, diag_bad.json()["jobId"])
-    assert failed["stage"] == "failed"
-    assert failed["report"] is None
-    assert "不存在的证据编号" in failed["error"]
+    assert failed["stage"] == "complete"
+    partial = failed["report"]
+    assert partial["mode"] == "agent" and partial["evidence"] and partial["hint_skills"]
+    assert partial["execution_steps"][-1]["status"] == "done"
+    assert partial["agent_diagnosis"]["status"] == "incomplete"
+    assert partial["agent_diagnosis"]["root_cause_module"] is None
+    assert any("不存在的证据编号" in item for item in partial["limitations"])
 
     # Case C: Provider Timeout / 401 Auth error MUST FAIL honestly (never fake agent report!)
     class FailingClient:
@@ -627,6 +631,10 @@ def test_agent_tool_calling_and_strict_failure_never_impersonates_rules(isolated
     monkeypatch.setattr(hint_agent, "OpenAI", FailingClient)
     diag_to = client.post(f"/api/v1/scenes/{sid}/diagnoses", json={"mode": "agent"})
     failed_to = _wait_job(client, diag_to.json()["jobId"])
-    assert failed_to["stage"] == "failed"
-    assert failed_to["report"] is None
-    assert "超时" in failed_to["error"]
+    assert failed_to["stage"] == "complete"
+    partial = failed_to["report"]
+    assert partial["mode"] == "agent" and partial["evidence"] and partial["hint_skills"]
+    assert partial["execution_steps"][-1]["status"] == "done"
+    assert partial["agent_diagnosis"]["status"] == "incomplete"
+    assert partial["agent_diagnosis"]["root_cause_module"] is None
+    assert any("超时" in item for item in partial["limitations"])

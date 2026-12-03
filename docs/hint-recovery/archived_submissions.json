@@ -1,0 +1,470 @@
+{
+  "scene03": {
+    "id": "c61cf4b2204d455e8db0737f1280a21e",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 25.439900659,
+      "target_id": 428
+    },
+    "record_sha256": "3beb4ab990c6deaf53facc3c1b25df9a6a26bc775ba4ca3fe227dd15acb4897e",
+    "agent_diagnosis": {
+      "root_cause_module": "Prediction",
+      "confidence": 0.82,
+      "conclusion": "根因在 Prediction：目标 #428 的预测轨迹严重低估其纵向运动（+3s 中心误差 49.23 m），且候选概率归一化失效（概率和 1.24），属预测输出质量问题；Control 横向误差为下游传播/独立跟踪问题，非主因。",
+      "rationale": "1) 预测保真度：t=15.4658s 预测 #10104 对 #428（VEHICLE，实测速度 10.18 m/s，非静止）仅输出单模态轨迹，+1s 误差 11.98 m、+3s 误差 49.23 m；预测中心 x=37.39 m 而事后观测 x=86.62 m，说明预测几乎未推进目标纵向位置，属典型\"运动目标被当作低速/静止处理\"的保真度失效，不适用静止障碍物门控（目标速度 10.18 m/s 远超 0.3 m/s）。2) 输出语义：t=19.5649s 预测 #10391 双模态概率 0.587+0.656=1.24，概率归一化失效，与 E0004 一致；priority 字段存在且无 IGNORE+轨迹污染，故不属语义污染门控，但概率异常仍指向 Prediction 内部输出构造缺陷。3) 消费链：t=15.4658s prediction→planning（seq 10098→3843）与 planning→control（3843→49005）均 matched，输入头唯一核实，说明预测异常确实被下游消费，因果链成立；该时刻 prediction seq 10104 未被直接消费，最近被消费为 10106，需注意时序错位但同源。4) Control 侧：t=7.7285s 横向误差 -3.17 m 超限，但该窗口 planning→control 回执为 unmatched、planning 报文缺失（plan_seq=null），且 7.8s 后规划恢复 matched 且速度参考与底盘速度趋势一致（0.643→1.127 m/s 加速），横向误差更可能是定位/参考点匹配（exact_ref_point_matched=false）与规划 NUDGE 决策（对 426/428 左右 NUDGE）叠加的跟踪偏差，属次级/传播项。5) 规划可行性通过（280 条规划、STOP 切换 0 次），STL 无违反，排除规划决策层根因。",
+      "causal_chain": [
+        {
+          "stage": "预测生成",
+          "module": "Prediction",
+          "observation": "目标 #428（10.18 m/s 运动车辆）预测 #10104 单模态轨迹 +3s 中心误差 49.23 m，预测 x=37.39 m vs 观测 x=86.62 m，纵向推进严重不足",
+          "evidence_ids": [
+            "E0003"
+          ]
+        },
+        {
+          "stage": "预测输出构造",
+          "module": "Prediction",
+          "observation": "预测 #10391 双模态候选概率和 1.24，归一化失效",
+          "evidence_ids": [
+            "E0004"
+          ]
+        },
+        {
+          "stage": "下游消费",
+          "module": "Planning",
+          "observation": "prediction→planning、planning→control 输入头均 matched，异常预测被下游实际消费；规划对 426/428 输出 NUDGE 决策",
+          "evidence_ids": []
+        },
+        {
+          "stage": "控制执行",
+          "module": "Control",
+          "observation": "t=7.7285s 横向误差 -3.17 m 超限，同期 planning→control 回执 unmatched、参考点未精确匹配，属跟踪/参考匹配偏差",
+          "evidence_ids": [
+            "E0002",
+            "E0001"
+          ]
+        }
+      ],
+      "evidence_ids": [
+        "E0003",
+        "E0004",
+        "E0002",
+        "E0001"
+      ],
+      "recommendations": [
+        "排查 Prediction 对高速运动目标（>10 m/s）的轨迹外推与速度估计链路，重点检查 #428 类目标是否被误判为低速/静止而截断纵向推进",
+        "修复预测候选概率归一化逻辑，确保多模态概率和为 1，并增加输出前概率和校验断言",
+        "对 Prediction 输出增加保真度在线自检（+1s/+3s 中心误差阈值告警），避免大偏差预测直接进入 Planning",
+        "复核 Control 横向误差场景下的参考点匹配与定位输入（exact_ref_point_matched=false），确认 -3.17 m 误差是否由参考匹配失败放大",
+        "补齐 t≈7.7s 窗口 planning→control 回执缺失的采样/记录，以便区分控制跟踪问题与上游报文缺失"
+      ],
+      "limitations": [
+        "t=15.4658s 的 prediction seq 10104 未被 Planning 直接消费（最近消费为 10106），预测异常与规划决策的时序对应存在轻微错位",
+        "t=7.7285s 窗口 Planning 报文缺失（plan_seq=null）且 planning→control 回执 unmatched，无法唯一确认该时刻控制参考来源",
+        "prediction-timeliness 因无 STL 违反锚点未执行，预警提前量维度未评估",
+        "未获取 Perception 原始障碍物序列，无法完全排除感知中心跳变对预测误差的贡献"
+      ],
+      "usage": {
+        "calls": 3,
+        "prompt_tokens": 16607,
+        "completion_tokens": 1654,
+        "total_tokens": 18261,
+        "total_latency_ms": 11682
+      },
+      "model": "deepseek-chat",
+      "tool_calls": [
+        {
+          "step": 1,
+          "tool": "get_obstacle_forecast_detail",
+          "args": {
+            "obstacle_id": 428,
+            "t_s": 15.4658
+          }
+        },
+        {
+          "step": 1,
+          "tool": "trace_consumption_chain",
+          "args": {
+            "t_s": 15.4658
+          }
+        },
+        {
+          "step": 1,
+          "tool": "get_speed_alignment_snapshot",
+          "args": {
+            "anchor_s": 7.7285,
+            "half_window_s": 0.5
+          }
+        },
+        {
+          "step": 2,
+          "tool": "get_obstacle_forecast_detail",
+          "args": {
+            "obstacle_id": 428,
+            "t_s": 19.5649
+          }
+        },
+        {
+          "step": 2,
+          "tool": "inspect_module_window",
+          "args": {
+            "module": "Planning",
+            "start_s": 7.2,
+            "end_s": 8.3,
+            "limit": 6
+          }
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "id": "E0001",
+        "source": "receipt_unmatched",
+        "module": "Control",
+        "target_id": null,
+        "seq": 47485,
+        "t_s": 0.251959725
+      },
+      {
+        "id": "E0002",
+        "source": "control_lateral_error",
+        "module": "Control",
+        "target_id": null,
+        "seq": 48232,
+        "t_s": 7.728462
+      },
+      {
+        "id": "E0003",
+        "source": "prediction_error",
+        "module": "Prediction",
+        "target_id": 428,
+        "seq": 10104,
+        "t_s": 15.465785
+      },
+      {
+        "id": "E0004",
+        "source": "prediction_probability",
+        "module": "Prediction",
+        "target_id": 428,
+        "seq": 10392,
+        "t_s": 19.564916
+      }
+    ]
+  },
+  "scene01": {
+    "id": "55c9b71062b44bb8a18cbec5e48e9547",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 46.218073968,
+      "target_id": null
+    },
+    "record_sha256": "b2d974190f8d1645d33218a2f6f78d890837a5ef8bfb0f9aa1936b55b7ad59f1",
+    "agent_diagnosis": {
+      "root_cause_module": "Prediction",
+      "confidence": 0.72,
+      "conclusion": "预测模块对目标 100 的未来位置预测严重偏离实际（3 秒后偏差 82.62 米），导致规划模块在 43.20 秒提前撤销了原本正确的停车避让决策，车辆在 43.35 秒突破防碰撞安全间距。",
+      "rationale": "在 35.00 秒，目标 100 实际车速约 33.09 m/s、正在快速前进，预测模块给出的唯一一条轨迹却只把它推进到约 376.27 米处，而事后观测显示它已到达约 458.74 米处，3 秒位置偏差达 82.62 米，1 秒偏差也有 29.00 米，属于明显的预测失真（该目标未被标为静止，优先级为「需注意」，因此不适用静止障碍物豁免，也不属于被误标为可忽略的情形）。规划模块在 43.01 至 43.14 秒期间一直对目标 100 下达停车避让决策，但在 43.20 秒突然清空了全部决策、主停车原因也变为空，车辆继续以约 5.6 m/s 前进；随后在 43.35 秒首次突破防碰撞安全间距（安全余量 -0.5）。跨模块核验显示，43.35 秒时预测到规划、规划到控制的输入头均唯一匹配，控制模块的参考速度 5.558 m/s 与规划意图完全一致、刹车开度 14.5、实测车速 4.94 m/s，说明控制执行忠实、无滞后或失真，问题不在控制。44.20 秒规划器报出「无法生成行驶计划」并输出 0 个轨迹点，属于同一事件链下游的次生异常，44.27 秒即恢复并重新下达停车避让。因此根因定位在预测模块的输出失真，规划模块的决策撤销是被污染输入带偏的结果。",
+      "causal_chain": [
+        {
+          "stage": "预测失真",
+          "module": "Prediction",
+          "observation": "35.00 秒，目标 100 实际以约 33.09 m/s 前进，预测轨迹 3 秒后仅到约 376.27 米，实际观测已到约 458.74 米，偏差 82.62 米；1 秒偏差 29.00 米。",
+          "evidence_ids": [
+            "E0003"
+          ]
+        },
+        {
+          "stage": "规划决策被带偏",
+          "module": "Planning",
+          "observation": "43.01 至 43.14 秒规划一直对目标 100 下达停车避让决策，但 43.20 秒突然清空全部决策与主停车原因，车辆继续以约 5.6 m/s 前进。",
+          "evidence_ids": [
+            "E0006",
+            "E0007"
+          ]
+        },
+        {
+          "stage": "安全边界被突破",
+          "module": "Planning",
+          "observation": "43.35 秒首次违反防碰撞安全间距，安全余量 -0.5，此时规划意图速度 5.558 m/s、减速度 -3.642。",
+          "evidence_ids": [
+            "E0008"
+          ]
+        },
+        {
+          "stage": "控制忠实执行",
+          "module": "Control",
+          "observation": "43.35 秒控制参考速度 5.558 m/s 与规划意图完全一致，刹车开度 14.5，实测车速 4.94 m/s，上下游输入头均唯一匹配，控制无失真。",
+          "evidence_ids": [
+            "E0008"
+          ]
+        },
+        {
+          "stage": "下游次生异常",
+          "module": "Planning",
+          "observation": "44.20 秒规划器报出无法生成行驶计划并输出 0 个轨迹点，44.27 秒恢复并重新下达停车避让决策。",
+          "evidence_ids": [
+            "E0009",
+            "E0010"
+          ]
+        }
+      ],
+      "evidence_ids": [
+        "E0003",
+        "E0006",
+        "E0007",
+        "E0008",
+        "E0009",
+        "E0010"
+      ],
+      "recommendations": [
+        "排查预测模块对高速运动车辆（约 33 m/s）的轨迹外推能力，重点检查 35.00 秒前后该目标的轨迹生成与速度估计是否被错误限幅或截断。",
+        "复核预测模块输出的轨迹时域长度与置信度标注，避免下游规划在长时域上过度信任短时域外推结果。",
+        "在规划模块增加对「停车避让决策被突然撤销」的合理性校验，例如要求撤销前必须存在目标远离或让行的明确证据。",
+        "对 44.20 秒规划器无法生成行驶计划的异常补充日志，确认其是否与预测输入突变直接相关。",
+        "补充横向控制误差 117.57 米（3.50 秒）的独立排查，该异常与本次碰撞事件时间上不重合，暂不列为根因。"
+      ],
+      "limitations": [
+        "预测模块内部为何产生 82.62 米偏差，仅凭报文无法确定是速度估计错误、轨迹截断还是模型外推失效，需进一步查看预测内部中间量。",
+        "43.20 秒规划撤销停车决策的直接触发条件未在报文中显式记录，归因为「被污染预测带偏」属于基于时序与匹配关系的推断。",
+        "3.50 秒的横向控制误差 117.57 米与本次碰撞事件时间不重合，未纳入根因链，其成因仍待单独核实。"
+      ],
+      "usage": {
+        "calls": 3,
+        "prompt_tokens": 19972,
+        "completion_tokens": 1690,
+        "total_tokens": 21662,
+        "total_latency_ms": 9995
+      },
+      "model": "deepseek-chat",
+      "tool_calls": [
+        {
+          "step": 1,
+          "tool": "get_obstacle_forecast_detail",
+          "args": {
+            "obstacle_id": 100,
+            "t_s": 35.0029
+          }
+        },
+        {
+          "step": 1,
+          "tool": "get_speed_alignment_snapshot",
+          "args": {
+            "anchor_s": 43.3499,
+            "half_window_s": 0.5
+          }
+        },
+        {
+          "step": 1,
+          "tool": "trace_consumption_chain",
+          "args": {
+            "t_s": 43.3499
+          }
+        },
+        {
+          "step": 2,
+          "tool": "inspect_module_window",
+          "args": {
+            "module": "Planning",
+            "start_s": 43.0,
+            "end_s": 43.4,
+            "limit": 8
+          }
+        },
+        {
+          "step": 2,
+          "tool": "inspect_module_window",
+          "args": {
+            "module": "Planning",
+            "start_s": 44.1,
+            "end_s": 44.4,
+            "limit": 6
+          }
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "id": "E0003",
+        "source": "prediction_error",
+        "module": "Prediction",
+        "target_id": 100,
+        "seq": 142431,
+        "t_s": 35.002854
+      },
+      {
+        "id": "E0006",
+        "source": "record_decision_change",
+        "module": "Planning",
+        "target_id": 100,
+        "seq": null,
+        "t_s": 43.203551786
+      },
+      {
+        "id": "E0007",
+        "source": "record_decision_change",
+        "module": "Planning",
+        "target_id": -1996556752,
+        "seq": null,
+        "t_s": 43.203551786
+      },
+      {
+        "id": "E0008",
+        "source": "live_stl_violation",
+        "module": "STL",
+        "target_id": null,
+        "seq": null,
+        "t_s": 43.349913
+      },
+      {
+        "id": "E0009",
+        "source": "planning_status",
+        "module": "Planning",
+        "target_id": null,
+        "seq": 68295,
+        "t_s": 44.19952
+      },
+      {
+        "id": "E0010",
+        "source": "planning_empty_trajectory",
+        "module": "Planning",
+        "target_id": null,
+        "seq": 68295,
+        "t_s": 44.19952
+      }
+    ]
+  },
+  "scene02": {
+    "id": "006f867ec4f940879d8d1b5d4d20c971",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 60.001779817,
+      "target_id": null
+    },
+    "record_sha256": "80a87b8fce35b19b3dc2eb6624fb06299be4ba417f880f5afa060291a6559faa",
+    "agent_diagnosis": {
+      "root_cause_module": "Planning",
+      "confidence": 0.86,
+      "conclusion": "规划模块在 6.5 秒至 8.8 秒期间持续回报「无法收缩路由段」的运行异常，并连续输出 0.00 m/s 的停车指令，导致车辆在 7.84 秒触发「防异常停滞」安全违规，根因在规划模块。",
+      "rationale": "核验结果指向规划模块自身异常，而非预测或控制问题。第一，规划模块从 6.51 秒（第 694 帧）起直到 8.77 秒（第 1063 帧）连续多帧回报运行异常，状态信息为「无法收缩路由段」，同时输出的轨迹点仅 30 个、决策列表为空、首点目标车速恒为 0.00 m/s，说明规划器未能正常生成可行驶轨迹。第二，在 7.84 秒违规锚点前后（7.34 秒至 8.04 秒）逐帧快照显示，规划目标车速与加速度始终为 0.00 m/s 与 0.00 m/s²，控制模块参考车速同样为 0.00 m/s、油门 0.0、刹车 14.5，底盘实测车速 0.00 m/s，即控制层忠实执行了规划给出的停车指令，符合低速等价门控的判定，不应归咎控制模块。第三，预测侧无责任：目标 122 在 7.84 秒的实测速度约 0.0000000244 m/s、位移极小，属于静止障碍物，按静止障碍物门控其零条预测轨迹属正常行为；其优先级为正常级别而非被忽略，不存在输出污染；预测到规划的输入头在 7.82 秒唯一匹配（第 1709 号），规划到控制的输入头在 7.82 秒唯一匹配（第 910 号），消息传递链完整，说明规划模块是在收到正常输入后自行进入异常状态。第四，安全违规在 7.84 秒首次出现、安全余量 -0.1，与规划异常持续区间高度重合，时间上可解释为规划异常直接导致车辆停滞。需要说明的是，控制侧在 0.59 秒存在一次未能唯一关联上游指令的接收记录，但该时刻远离违规窗口，且违规时刻的规划到控制关联是唯一匹配的，因此不构成根因。",
+      "causal_chain": [
+        {
+          "stage": "规划器内部异常",
+          "module": "Planning",
+          "observation": "从 6.51 秒起至 8.77 秒，规划模块连续多帧回报运行异常，状态信息为「无法收缩路由段」，输出轨迹仅 30 个点且决策列表为空，首点目标车速恒为 0.00 m/s。",
+          "evidence_ids": [
+            "E0002"
+          ]
+        },
+        {
+          "stage": "规划输出停车指令",
+          "module": "Planning",
+          "observation": "在 7.34 秒至 8.04 秒的逐帧快照中，规划目标车速与加速度始终为 0.00 m/s 与 0.00 m/s²，7.84 秒违规锚点处同样为 0.00 m/s，属于持续低速停车指令。",
+          "evidence_ids": [
+            "E0003"
+          ]
+        },
+        {
+          "stage": "控制层忠实跟随",
+          "module": "Control",
+          "observation": "同一时段控制参考车速 0.00 m/s、加速度 0.00 m/s²、油门 0.0、刹车 14.5，底盘实测车速 0.00 m/s，执行层与规划意图一致，无独立偏差。",
+          "evidence_ids": [
+            "E0003"
+          ]
+        },
+        {
+          "stage": "安全规约被突破",
+          "module": "Planning",
+          "observation": "7.84 秒首次触发「防异常停滞」安全违规，安全余量 -0.1，与规划异常持续区间重合，车辆停滞由规划决策直接造成。",
+          "evidence_ids": [
+            "E0004"
+          ]
+        }
+      ],
+      "evidence_ids": [
+        "E0002",
+        "E0003",
+        "E0004"
+      ],
+      "recommendations": [
+        "排查规划模块的路由段收缩逻辑，重点复现 6.5 秒至 8.8 秒区间「无法收缩路由段」的触发条件，确认是否因地图或路由输入边界导致收缩失败。",
+        "为规划器增加异常状态下的降级策略：当路由收缩失败时，应输出明确的停车原因并触发安全靠边或请求人工接管，而不是静默输出 0.00 m/s 的停车轨迹。",
+        "在监控侧对规划异常状态持续时间设置告警阈值，避免异常状态连续存在超过 2 秒才由「防异常停滞」规约间接暴露。",
+        "复核 0.59 秒控制侧未能唯一关联上游指令的接收记录，确认是否为偶发时序抖动，避免与本次停滞混淆。"
+      ],
+      "limitations": [
+        "本次核验聚焦 6.5 秒至 9.0 秒窗口，未对整段 60 秒日志中规划异常的全部出现次数做统计。",
+        "规划异常的具体内部原因（如地图数据、路由配置或算法收敛问题）无法从现有报文内容进一步区分，需结合规划模块内部日志定位。",
+        "目标 122 距离自车约 150 米，本次停滞与其无直接冲突关系，但未排除其他未采样障碍物的影响。"
+      ],
+      "usage": {
+        "calls": 2,
+        "prompt_tokens": 10538,
+        "completion_tokens": 1563,
+        "total_tokens": 12101,
+        "total_latency_ms": 9280
+      },
+      "model": "deepseek-chat",
+      "tool_calls": [
+        {
+          "step": 1,
+          "tool": "get_speed_alignment_snapshot",
+          "args": {
+            "anchor_s": 7.8424,
+            "half_window_s": 0.5
+          }
+        },
+        {
+          "step": 1,
+          "tool": "trace_consumption_chain",
+          "args": {
+            "t_s": 7.8424
+          }
+        },
+        {
+          "step": 1,
+          "tool": "inspect_module_window",
+          "args": {
+            "module": "Planning",
+            "start_s": 6.5,
+            "end_s": 9.0,
+            "limit": 10
+          }
+        },
+        {
+          "step": 1,
+          "tool": "get_obstacle_forecast_detail",
+          "args": {
+            "obstacle_id": 122,
+            "t_s": 7.8424
+          }
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "id": "E0002",
+        "source": "planning_status",
+        "module": "Planning",
+        "target_id": null,
+        "seq": 94,
+        "t_s": 2.795824
+      },
+      {
+        "id": "E0003",
+        "source": "planning_stop_near_violation",
+        "module": "Planning",
+        "target_id": null,
+        "seq": 910,
+        "t_s": 7.842403
+      },
+      {
+        "id": "E0004",
+        "source": "live_stl_violation",
+        "module": "STL",
+        "target_id": null,
+        "seq": null,
+        "t_s": 7.842403
+      }
+    ]
+  }
+}

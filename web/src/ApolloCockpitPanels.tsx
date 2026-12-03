@@ -31,6 +31,11 @@ import type { EventModuleFilter } from "./UnifiedTimeline";
 import {
   evaluateForecastAtHorizon,
   fmt,
+  formatSpeed,
+  isAnomaly,
+  speedKmh,
+  stlReportStatus,
+  stlReportDetail,
   request,
   scenePath,
   url,
@@ -123,7 +128,7 @@ const CHART_SERIES: Record<Exclude<ApolloChartTab, "caliper">, { unit: string; s
     ],
   },
   speed: {
-    unit: "m/s",
+    unit: "km/h",
     series: [
       { key: "actual_speed_mps", name: "实测车速", color: "#34d399" },
       { key: "plan_speed_mps", name: "规划参考", color: "#38bdf8" },
@@ -141,9 +146,12 @@ const SKILL_STATUS_LABELS: Record<string, { text: string; tone: "err" | "ok" | "
 };
 
 const STL_STATUS_LABELS: Record<string, { text: string; tone: "err" | "ok" | "muted" }> = {
-  violated: { text: "违反", tone: "err" },
-  satisfied: { text: "通过", tone: "ok" },
-  not_applicable: { text: "不适用", tone: "muted" },
+  PASS: { text: "通过", tone: "ok" },
+  FAIL: { text: "违反", tone: "err" },
+  SAMPLE_PASS: { text: "采样通过", tone: "ok" },
+  PARTIAL: { text: "部分可判", tone: "muted" },
+  UNKNOWN: { text: "无法判定", tone: "muted" },
+  NOT_APPLICABLE: { text: "不适用", tone: "muted" },
 };
 
 export function ApolloModuleEvidencePanel({
@@ -196,7 +204,7 @@ export function ApolloModuleEvidencePanel({
     if (pinnedPrediction && (focusedTarget === null || pinnedPrediction.targetId === focusedTarget)) {
       return pinnedPrediction;
     }
-    return frame?.predictions.find((p) => p.id === focusedTarget) ?? frame?.predictions[0] ?? null;
+    return (focusedTarget == null ? frame?.predictions[0] : frame?.predictions.find((p) => p.id === focusedTarget)) ?? null;
   }, [focusedTarget, frame?.predictions, pinnedPrediction]);
 
   const activeObj = frame?.objects.find((o) => o.id === focusedTarget);
@@ -215,9 +223,7 @@ export function ApolloModuleEvidencePanel({
           d.object_name === String(focusedTarget)),
     ) ?? [];
 
-  const showAssetButton = Boolean(
-    scene && (scene.category === "user_import" || !scene.has_map || !frame?.clearance_geometry?.computable),
-  );
+  const showAssetButton = Boolean(scene && (scene.category === "user_import" || !scene.has_map));
 
   async function handleUploadMap(file: File) {
     if (!scene) return;
@@ -384,9 +390,6 @@ export function ApolloModuleEvidencePanel({
       <div className="apollo-module-body" data-lenis-prevent-wheel="">
         {moduleTab === "prediction" && (
           <div className="apollo-mod-pane">
-            {frameLoading && !frame ? (
-              <p className="apollo-pane-note">正在加载当前时刻的预测模块数据，请稍候…</p>
-            ) : null}
             <div className="apollo-kv-grid">
               <div>
                 <span>目标实测车速</span>
@@ -394,8 +397,8 @@ export function ApolloModuleEvidencePanel({
                   {(() => {
                     const spd =
                       activeObj?.speed_mps ??
-                      (activePred && "speed_mps" in activePred ? activePred.speed_mps : null);
-                    return spd != null ? `${fmt(spd)} m/s` : frameLoading ? "加载中…" : "— m/s";
+                      (activePred && ("speedMps" in activePred ? activePred.speedMps : activePred.speed_mps));
+                    return frameLoading && spd == null ? "加载中…" : formatSpeed(spd);
                   })()}
                 </strong>
               </div>
@@ -435,6 +438,7 @@ export function ApolloModuleEvidencePanel({
               <button
                 type="button"
                 className={`apollo-pin-action ${pinnedPrediction ? "is-pinned" : ""}`}
+                data-testid="workbench-pin"
                 disabled={!activePred}
                 onClick={onTogglePinPrediction}
               >
@@ -450,6 +454,7 @@ export function ApolloModuleEvidencePanel({
                   min="0.5"
                   max="5.0"
                   step="0.5"
+                  data-testid="workbench-horizon"
                   aria-label="面板预测提前量"
                   value={forecastHorizonS}
                   onChange={(e) => onChangeForecastHorizon(Number(e.target.value))}
@@ -478,7 +483,7 @@ export function ApolloModuleEvidencePanel({
                   ? "正在读取该场景的模块预测数据…"
                   : focusedTarget == null
                     ? "当前场景暂无感知/预测目标。"
-                    : activeObj && (activeObj.speed_mps ?? 0) < 0.2
+                    : activeObj?.speed_mps != null && activeObj.speed_mps < 0.2
                       ? `目标 ${focusedTarget} 当前处于静止状态，预测模块未发布运动轨迹。`
                       : `目标 ${focusedTarget} 在当前时刻暂未输出预测轨迹。`}
               </p>
@@ -497,7 +502,7 @@ export function ApolloModuleEvidencePanel({
               </div>
               <div>
                 <span>规划目标车速</span>
-                <strong>{fmt(frame?.planning?.points[0]?.v)} m/s</strong>
+                <strong>{formatSpeed(frame?.planning?.points[0]?.v)}</strong>
               </div>
               <div>
                 <span>两车实测车距</span>
@@ -546,13 +551,13 @@ export function ApolloModuleEvidencePanel({
               <div>
                 <span>参考 / 实测车速</span>
                 <strong>
-                  {fmt(frame?.control?.speed_ref, 2)} / {fmt(frame?.chassis?.speed_mps, 2)} m/s
+                  {fmt(speedKmh(frame?.control?.speed_ref), 1)} / {fmt(speedKmh(frame?.chassis?.speed_mps), 1)} km/h
                 </strong>
               </div>
               <div>
                 <span>速度误差 / 横向误差</span>
                 <strong>
-                  {fmt(frame?.control?.speed_error, 2)} m/s · {fmt(frame?.control?.lateral_error, 2)} m
+                  {formatSpeed(frame?.control?.speed_error)} · {fmt(frame?.control?.lateral_error, 2)} m
                 </strong>
               </div>
               <div>
@@ -595,6 +600,14 @@ export function ApolloChartAndCaliperPanel({
   onApplyWindow: (startS: number, endS: number) => void;
 }) {
   const activeTarget = selectedTargetId ?? analysis?.target_id ?? null;
+  const chartSamples = useMemo(() => {
+    const samples = analysis?.samples ?? [];
+    if (chartTab !== "speed") return samples;
+    return samples.map((s) => ({
+      ...s, actual_speed_mps: speedKmh(s.actual_speed_mps),
+      plan_speed_mps: speedKmh(s.plan_speed_mps), control_speed_ref: speedKmh(s.control_speed_ref),
+    }));
+  }, [analysis?.samples, chartTab]);
 
   return (
     <div className="cockpit-map-slot apollo-chart-card">
@@ -631,7 +644,7 @@ export function ApolloChartAndCaliperPanel({
           />
         ) : analysis ? (
           <TelemetryChart
-            samples={analysis.samples}
+            samples={chartSamples}
             series={CHART_SERIES[chartTab].series}
             unit={CHART_SERIES[chartTab].unit}
             currentTime={currentTime}
@@ -699,6 +712,7 @@ export function ApolloEventHistoryPanel({
         ) : (
           filtered.map((ev, idx) => {
             const active = Math.abs(currentTime - ev.t_s) <= 0.25;
+            const anomaly = isAnomaly(ev);
             const high =
               ev.source === "prediction_error" ||
               ev.source === "missing_input" ||
@@ -708,11 +722,11 @@ export function ApolloEventHistoryPanel({
               <button
                 key={`${ev.module}-${ev.source}-${ev.t_s}-${idx}`}
                 type="button"
-                className={`risk-event risk-event-${high ? "high" : "medium"} ${active ? "is-active" : ""}`}
+                className={`risk-event risk-event-${!anomaly ? "context" : high ? "high" : "medium"} ${active ? "is-active" : ""}`}
                 onClick={() => onSelectEvent(ev)}
               >
                 <span className="risk-event-icon">
-                  <AlertTriangle size={15} aria-hidden="true" />
+                  {anomaly ? <AlertTriangle size={15} aria-hidden="true" /> : <HistoryIcon size={15} aria-hidden="true" />}
                 </span>
                 <span className="risk-event-copy">
                   <strong>
@@ -936,7 +950,7 @@ export function ApolloDiagnosisActionPanel({
                 </span>
                 <div className="dg-step-item__copy">
                   <strong>{st.label}</strong>
-                  {st.detail && <span>{st.detail}</span>}
+                  {st.detail && <span>{humanizeReportText(st.detail)}</span>}
                 </div>
               </li>
             ))}
@@ -957,7 +971,7 @@ export function ApolloDiagnosisActionPanel({
                     <strong>{toolNameToZh(tc.tool)}</strong>
                     {tc.duration_ms != null && <small>{tc.duration_ms} ms</small>}
                   </div>
-                  {tc.summary && <p>{tc.summary}</p>}
+                  {tc.summary && <p>{humanizeReportText(tc.summary)}</p>}
                 </li>
               ))}
             </ul>
@@ -1005,11 +1019,13 @@ export function ApolloDiagnosisActionPanel({
  */
 export function ApolloReportSummaryStrip({
   report,
+  firstPoseS,
   historical,
   onSeek,
   onOpenLive,
 }: {
   report: Report;
+  firstPoseS?: number | null;
   historical: HistoricalHintRun[];
   onSeek: (t: number) => void;
   onOpenLive: () => void;
@@ -1018,12 +1034,24 @@ export function ApolloReportSummaryStrip({
   const stl = report.stl_monitor;
   const skills = report.hint_skills ?? [];
   const isAgent = report.mode === "agent" && agent?.status === "completed";
-  const rawTopModule = isAgent
-    ? agent.root_cause_module || null
-    : report.candidates[0]?.module || null;
-  const topModule = rawTopModule ? moduleToZh(rawTopModule) : "未发现明确异常";
-  const stlViolated = stl?.violations?.length ?? stl?.rules.filter((r) => r.violated).length ?? 0;
-  const stlEvaluated = stl?.rules.filter((r) => r.applicable).length ?? 0;
+  const rawTopModule = (isAgent && agent.root_cause_module) || report.candidates[0]?.module || null;
+  const topModule = rawTopModule ? moduleToZh(rawTopModule) : "根因未确定";
+  const verdicts = (stl?.rules ?? []).map(stlReportStatus);
+  const stlViolated = verdicts.filter((v) => v === "FAIL").length;
+  const stlPassed = verdicts.filter((v) => v === "PASS").length;
+  const samplePassed = verdicts.filter((v) => v === "SAMPLE_PASS").length;
+  const stlPartial = verdicts.filter((v) => v === "PARTIAL").length;
+  const stlUnknown = verdicts.filter((v) => v === "UNKNOWN").length;
+  const stlNA = verdicts.filter((v) => v === "NOT_APPLICABLE").length;
+  const stlCounts = [
+    [stlViolated, "项违规"], [stlPassed, "项通过"], [samplePassed, "项采样通过"],
+    [stlPartial, "项部分可判"], [stlUnknown, "项无法判定"], [stlNA, "项不适用"],
+  ].filter(([count]) => count !== 0).map(([count, label]) => `${count} ${label}`);
+  const span = stl?.sample_span;
+  const scope = span
+    ? `定位采样 ${span.start_s.toFixed(2)}–${span.end_s.toFixed(2)} 秒${span.gap_count ? `，中间有 ${span.gap_count} 处断档` : ""}`
+    : firstPoseS != null && firstPoseS > report.window.start_s && firstPoseS <= report.window.end_s
+      ? `定位采样自 ${firstPoseS.toFixed(2)} 秒起` : "按已记录的定位样本检查";
   const anomalousSkills = skills.filter((s) => s.status === "anomalous").length;
   const firstViolationTime =
     stl?.violation_interval?.first_violation_t_s ??
@@ -1037,8 +1065,8 @@ export function ApolloReportSummaryStrip({
           <span>疑似故障模块</span>
           <strong>{topModule}</strong>
           <small>
-            {isAgent
-              ? `置信度：${Math.round((agent.confidence ?? 0) * 100)}%`
+            {isAgent && agent.root_cause_module
+              ? `模型自评 ${fmt(agent.confidence == null ? null : agent.confidence * 100, 0, "%")}`
               : report.candidates.length > 1
                 ? `共 ${report.candidates.length} 个重点排查模块`
                 : "基于本次日志实时计算"}
@@ -1047,7 +1075,9 @@ export function ApolloReportSummaryStrip({
 
         <div className="dg-report-kpi">
           <span>诊断方式</span>
-          <strong>{isAgent ? "智能体深度诊断" : "离线规约诊断"}</strong>
+          <strong>{isAgent ? "智能体深度诊断" : report.mode === "agent"
+            ? agent?.status === "incomplete" ? "智能体未完成" : "根因待核验"
+            : "离线规约诊断"}</strong>
           <small>
             {isAgent
               ? `${agent.provider ?? ""} · ${agent.model}`
@@ -1058,7 +1088,7 @@ export function ApolloReportSummaryStrip({
         <div className="dg-report-kpi">
           <span>安全规约检查</span>
           <strong>
-            {stlViolated > 0 ? `${stlViolated} 项违规` : `${stlEvaluated} 项通过`}
+            {stlCounts[0] ?? "暂无检查结果"}
           </strong>
           {firstViolationTime != null ? (
             <button
@@ -1072,7 +1102,7 @@ export function ApolloReportSummaryStrip({
               跳至首次违规 {firstViolationTime.toFixed(2)} 秒
             </button>
           ) : (
-            <small>已完成 {stlEvaluated} 项适用规约检查</small>
+            <small>{stlCounts.slice(1).join(" · ")}</small>
           )}
         </div>
 
@@ -1092,11 +1122,12 @@ export function ApolloReportSummaryStrip({
           <details className="dg-accordion">
             <summary>
               <SlidersHorizontal size={15} aria-hidden="true" />
-              <span>实时安全规约检查详情（{stlViolated} 项违规 / {stlEvaluated} 项已检查）</span>
+              <span>安全规约检查（{stlCounts.join(" · ")}）</span>
             </summary>
             <div className="dg-accordion__body">
               <div className="dg-table-wrap">
                 <table>
+                  <caption>{scope}{stl.frame_count != null ? `，共 ${stl.frame_count} 帧` : ""}</caption>
                   <thead>
                     <tr>
                       <th>安全规约</th>
@@ -1108,7 +1139,7 @@ export function ApolloReportSummaryStrip({
                   </thead>
                   <tbody>
                     {stl.rules.map((r) => {
-                      const badge = STL_STATUS_LABELS[r.status] ?? { text: r.status, tone: "muted" };
+                      const badge = STL_STATUS_LABELS[stlReportStatus(r)];
                       return (
                         <tr key={r.name}>
                           <td>
@@ -1134,7 +1165,7 @@ export function ApolloReportSummaryStrip({
                               "—"
                             )}
                           </td>
-                          <td>{r.reason ?? "按规约完成检查"}</td>
+                          <td>{stlReportDetail(r)}</td>
                         </tr>
                       );
                     })}
@@ -1161,7 +1192,7 @@ export function ApolloReportSummaryStrip({
                         <strong>{sk.title}</strong>
                         <span className={`dg-tag dg-tag--${badge.tone}`}>{badge.text}</span>
                       </div>
-                      <p>{sk.summary}</p>
+                      <p>{humanizeReportText(sk.summary)}</p>
                     </div>
                   );
                 })}
@@ -1170,7 +1201,7 @@ export function ApolloReportSummaryStrip({
           </details>
         )}
 
-        {isAgent && (
+        {report.mode === "agent" && agent && (
           <details className="dg-accordion">
             <summary>
               <Bot size={15} aria-hidden="true" />
@@ -1190,7 +1221,7 @@ export function ApolloReportSummaryStrip({
                 <span>引用证据：{agent.evidence_ids.length} 条</span>
               </div>
               {agent.rationale && (
-                <p className="dg-agent-reasoning">{agent.rationale}</p>
+                <p className="dg-agent-reasoning">{humanizeReportText(agent.rationale)}</p>
               )}
               {(agent.tool_calls?.length ?? 0) > 0 && (
                 <ul className="dg-agent-tools">
@@ -1200,7 +1231,7 @@ export function ApolloReportSummaryStrip({
                         第 {tc.step} 步 · {toolNameToZh(tc.tool)}
                       </strong>
                       {tc.duration_ms != null && <em>{tc.duration_ms} ms</em>}
-                      {tc.summary && <span>{tc.summary}</span>}
+                      {tc.summary && <span>{humanizeReportText(tc.summary)}</span>}
                     </li>
                   ))}
                 </ul>
@@ -1277,6 +1308,7 @@ export function ApolloRawDetailsModal({
   if (!open) return null;
 
   const payloads: Record<string, unknown> = {
+    downstream: frame?.downstream,
     prediction: frame?.predictions,
     planning: frame?.planning,
     control: frame?.control,

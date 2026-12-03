@@ -1,12 +1,13 @@
 """Local fixtures exercise the genuine Cyber Record container and SQLite index."""
+import sqlite3
 from pathlib import Path
 
 import pytest
 from cyber_record.record import Record
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
-from apollo_store import ApolloStore
-from apollo_views import interpolate
+from apollo_store import ApolloStore, pack
+from apollo_views import downstream_chain, interpolate
 
 
 def tiny_record(path):
@@ -35,6 +36,8 @@ def test_real_container_sparse_topics_presence_staleness_and_cache(tmp_path):
     assert store.frame("upload1",1.5)["chassis"] is None
     frame = store.frame("upload1",2)
     assert frame["chassis"]["brake"] == 0 and frame["chassis"]["speed_mps"] == 2.5
+    assert frame["adjacent_frames"] == {"topic": "/apollo/canbus/chassis", "prev_s": 0, "next_s": None}
+    assert store.frame("upload1", 1)["adjacent_frames"]["next_s"] == 2
     assert frame["ego"] is None and frame["receipts"][0]["status"] == "no_consumer"
     index = store.cache/"upload1.sqlite"
     stamp = index.stat().st_mtime_ns
@@ -58,6 +61,30 @@ def test_cancel_never_publishes_and_invalid_input_is_rejected(tmp_path):
         store.scene("../unknown")
     with pytest.raises(ValueError):
         store.analyze("uploaded",0,1,2)
+
+
+def test_forward_chain_refuses_ambiguous_producer_header():
+    with sqlite3.connect(":memory:") as db:
+        db.row_factory = sqlite3.Row
+        db.execute("create table messages (id integer primary key, kind text, ns integer, seq integer, "
+                   "header blob, receipt blob, payload blob)")
+        db.executemany("insert into messages values (?,?,?,?,?,?,?)", [
+            (1, "prediction", 10, 101, b"P", None, pack({})),
+            (2, "prediction", 11, 102, b"P", None, pack({})),
+            (3, "planning", 12, 201, b"A", b"P", pack({})),
+            (4, "control", 13, 301, b"C", b"A", pack({})),
+        ])
+        pred = db.execute("select * from messages where id=1").fetchone()
+        chain = downstream_chain(db, 0, pred)
+        assert chain["ambiguous"] and not chain["directly_consumed"]
+        assert not chain["nearest_consumed"]
+        db.execute("delete from messages where id=2")
+        verified = downstream_chain(db, 0, pred)
+        assert verified["directly_consumed"]
+        assert verified["planning_consumers"][0]["controls"][0]["seq"] == 301
+        db.execute("insert into messages values (5,'planning',12,202,?,?,?)", (b"A", b"P", pack({})))
+        ambiguous_plan = downstream_chain(db, 0, pred)
+        assert all(p["control_count"] == 0 for p in ambiguous_plan["planning_consumers"])
 
 
 def test_interpolate_rejects_extrapolation_and_missing_fields():

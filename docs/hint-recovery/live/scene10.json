@@ -1,0 +1,101 @@
+{
+  "scene": "scene10",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 33.680368631,
+    "target_id": null
+  },
+  "record_sha256": "0d4a538c796aeadbbc6d4beeca744ea59fb49da881deca8c0963d4906b3e596e",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "ef5a5cb54ee4492d80a0eade5c0ac520",
+  "agent_status": "incomplete",
+  "root": null,
+  "candidates": [
+    {
+      "module": "Prediction",
+      "evidence_ids": [
+        "E0005",
+        "E0015",
+        "E0016"
+      ],
+      "role": "PRIMARY_CANDIDATE",
+      "score": 92
+    },
+    {
+      "module": "Control",
+      "evidence_ids": [
+        "E0001",
+        "E0003",
+        "E0033",
+        "E0034"
+      ],
+      "role": "SECONDARY_OR_PROPAGATED",
+      "score": 90
+    },
+    {
+      "module": "Planning",
+      "evidence_ids": [
+        "E0010",
+        "E0011"
+      ],
+      "role": "SECONDARY_OR_PROPAGATED",
+      "score": 82
+    }
+  ],
+  "agent_candidate": null,
+  "evidence_ids": [],
+  "reason": [
+    "模型提交的最终诊断 JSON 参数格式非法。"
+  ],
+  "calls": [
+    [
+      "success",
+      6636,
+      230,
+      6866
+    ],
+    [
+      "success",
+      10498,
+      217,
+      10715
+    ],
+    [
+      "success",
+      16797,
+      2048,
+      18845
+    ]
+  ],
+  "tools": [
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    }
+  ]
+}

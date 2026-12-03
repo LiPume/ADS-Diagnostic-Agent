@@ -11,6 +11,7 @@ from uuid import uuid4
 from openai import OpenAI
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .evidence import EvidenceRegistry, display_speeds
 from .history import now
 
 # Observation families that support investigating a module.
@@ -239,6 +240,7 @@ def _humanize_event(item: dict[str, Any]) -> dict[str, Any]:
         out["title"] = "预测轨迹被误标为忽略，可能导致下游无视该目标"
     elif "E-Stop" in title:
         out["title"] = "规划模块触发紧急制动"
+    out["detail"] = display_speeds(out.get("detail", ""))
     return out
 
 
@@ -248,6 +250,7 @@ def build_grounded_evidence(
     skill_bundle: dict[str, Any],
     start: float,
     end: float,
+    *, scene_id: str, target_id: int | None = None, origin_ns: int | None = None,
 ) -> list[dict[str, Any]]:
     """Collect deduplicated, live-computed evidence rows across STL, 6 HINT skills, and window analysis."""
     raw_items: list[dict[str, Any]] = []
@@ -258,14 +261,18 @@ def build_grounded_evidence(
         if t_s is None or not (start - 1e-6 <= float(t_s) <= end + 1e-6):
             continue
         zh_title = viol.get("title") or "安全间距"
+        margin = viol.get("robustness")
+        margin_text = f"（安全余量 {margin}）" if margin is not None else "，窗口的整体安全余量未知"
         raw_items.append(
             {
                 "t_s": float(t_s),
                 "module": "STL",
                 "source": "live_stl_violation",
+                "rule_id": viol["name"],
+                "scene_id": viol.get("scene_id", scene_id),
                 "skill": "hint-stl-monitor",
                 "title": f"突破「{zh_title}」安全边界",
-                "detail": f"在 {float(t_s):.2f} 秒首次检测到违反「{zh_title}」安全规约（安全余量 {viol.get('robustness')}）。",
+                "detail": f"在 {float(t_s):.2f} 秒首次检测到违反「{zh_title}」安全规约{margin_text}。",
                 "target_id": None,
                 "seq": None,
                 "record_ns": viol.get("first_violation_ns"),
@@ -282,8 +289,11 @@ def build_grounded_evidence(
                 {
                     "t_s": float(t_s),
                     "module": f["module"],
+                    "scene_id": f.get("scene_id", scene_id),
+                    "message_kind": f.get("message_kind"),
                     "source": f["source"],
                     "skill": f.get("skill"),
+                    "horizon_s": f.get("horizon_s"),
                     "title": f["title"],
                     "detail": f["detail"],
                     "target_id": f.get("target_id"),
@@ -292,6 +302,17 @@ def build_grounded_evidence(
                 }
             )
         )
+
+    # An empty bounded database query has a window anchor, but no message timestamp.
+    for skill in skill_bundle.get("skills") or []:
+        if skill.get("failure_reason") == "missing_planning_topic":
+            raw_items.append({
+                "scene_id": scene_id, "module": "Planning", "source": "planning_topic_coverage",
+                "skill": skill["skill"], "title": "窗口内未记录规划消息",
+                "detail": f"{start:.2f} 至 {end:.2f} 秒的规划消息查询返回 0 条，需核对发布端与采集范围。",
+                "coverage": {"start_s": start, "end_s": end, "message_count": 0},
+                "t_s": start, "target_id": None, "seq": None, "record_ns": None,
+            })
 
     # 3. Non-archived contextual events from window analysis (skip frozen archived_stl!)
     for row in analysis.get("events") or []:
@@ -304,31 +325,16 @@ def build_grounded_evidence(
             _humanize_event(
                 {
                     k: row[k]
-                    for k in ("t_s", "module", "title", "detail", "source", "target_id", "seq", "record_ns")
+                    for k in ("scene_id", "t_s", "module", "title", "detail", "source", "target_id", "seq", "record_ns")
                     if k in row
                 }
             )
         )
 
-    # Deduplicate by (source, module, target_id) preferring the highest-detail / earliest skill entry
-    seen: set[tuple[Any, Any, Any]] = set()
-    deduped: list[dict[str, Any]] = []
-    for item in raw_items:
-        key = (
-            item.get("source"),
-            item.get("module"),
-            item.get("target_id"),
-            round(float(item["t_s"]), 1) if item.get("source") == "record_decision_change" else None,
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(item)
-
-    deduped.sort(key=lambda x: (float(x["t_s"]), x.get("module") or ""))
-    for idx, item in enumerate(deduped, 1):
-        item["id"] = f"E{idx:04d}"
-    return deduped
+    registry = EvidenceRegistry(scene_id, start, end, target_id, origin_ns=origin_ns)
+    for item in sorted(raw_items, key=lambda x: (x["t_s"], x["module"])):
+        registry.register(item)
+    return registry.rows
 
 
 def make_hint_report(
@@ -395,6 +401,7 @@ def make_hint_report(
             "evidence_ids": agent_result.get("evidence_ids") or [],
             "rationale": agent_result.get("rationale") or "",
             "confidence": agent_result.get("confidence"),
+            "confidence_source": "model_self_assessment",
         }
         mode = "agent"
         engine = "hint-agent-v2"
@@ -419,6 +426,38 @@ def make_hint_report(
         mode = "offline"
         engine = "hint-offline-skills-v2"
 
+    if agent_result is not None and not agent_result.get("root_cause_module"):
+        proposed = agent_result.get("candidate")
+        if proposed:
+            match = next((c for c in candidates if c["module"] == proposed["module"]), None)
+            if match:
+                candidates.remove(match)
+                candidates.insert(0, match)
+            else:
+                candidates.insert(0, {"module": proposed["module"], "evidence_ids": proposed["evidence_ids"],
+                                      "role": "UNVERIFIED_HYPOTHESIS", "score": None})
+        mode, engine = "agent", "hint-agent-v2"
+        status_text = ("智能体诊断未完成，以下为已核实的分析结果" if agent_result["status"] == "incomplete"
+                       else "已完成日志分析，根因尚待核验")
+        conclusion = status_text
+        if candidates:
+            primary = candidates[0]
+            rows = {e["id"]: e for e in evidence}
+            first = next((rows[eid] for eid in primary["evidence_ids"] if eid in rows), None)
+            module = MODULE_ZH.get(primary["module"], primary["module"])
+            lead = f"建议优先排查{module}。"
+            conclusion = f"{lead}{status_text}。" if agent_result["status"] == "incomplete" else lead
+            if first:
+                conclusion += f"从 {first['t_s']:.2f} 秒查起：{first['detail']}"
+            if agent_result["status"] != "incomplete":
+                conclusion += f" {status_text}。"
+        conclusion_status = "CANDIDATES" if candidates else "INSUFFICIENT_EVIDENCE"
+        recommendations = [FOLLOWUP[c["module"]] for c in candidates if c["module"] in FOLLOWUP] or [
+            "核对窗口覆盖、模块话题和首条异常前的上游记录。"
+        ]
+        if not is_agent:
+            model_review_compat = {"status": agent_result["status"], "module": None}
+
     samples = analysis.get("samples", [])
     limitations: list[str] = []
     if scene.get("missing_topics"):
@@ -427,7 +466,7 @@ def make_hint_report(
         limitations.append("当前日志未绑定高精地图，路口/停止线/信号灯相关 STL 规约已自动跳过。")
     if stl_result.get("geometry_note"):
         limitations.append(stl_result["geometry_note"])
-    if is_agent and agent_result.get("limitations"):
+    if agent_result and agent_result.get("limitations"):
         limitations.extend(agent_result["limitations"])
     if not limitations:
         limitations.append("离线与智能体结论基于当前记录日志核验，事故最终因果责任仍需闭环干预复现。")
@@ -451,6 +490,9 @@ def make_hint_report(
         hint_skills=skill_bundle.get("skills") or [],
         gates_triggered=skill_bundle.get("gates_triggered") or [],
         agent_diagnosis=agent_result,
+        verified_receipts=[{"evidence_id": e["id"], **e["receipt"]} for e in evidence
+                           if (e.get("receipt") or {}).get("status") == "matched"],
+        analysis_status="completed",
         execution_steps=execution_steps or [],
         trajectory_control=dict(
             sample_count=len(samples),

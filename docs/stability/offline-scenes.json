@@ -1,0 +1,549 @@
+{
+  "offline": true,
+  "scenes": [
+    {
+      "id": "default",
+      "frames": 234,
+      "duration_s": 19.6,
+      "schema": "2.0"
+    },
+    {
+      "id": "scene-0061",
+      "frames": 224,
+      "duration_s": 19.15,
+      "schema": "2.0"
+    },
+    {
+      "id": "scene-0103",
+      "frames": 229,
+      "duration_s": 19.4,
+      "schema": "2.0"
+    },
+    {
+      "id": "scene-0553",
+      "frames": 237,
+      "duration_s": 19.9,
+      "schema": "2.0"
+    },
+    {
+      "id": "scene-0655",
+      "frames": 237,
+      "duration_s": 19.8,
+      "schema": "2.0"
+    },
+    {
+      "id": "scene-0757",
+      "frames": 237,
+      "duration_s": 19.85,
+      "schema": "2.0"
+    },
+    {
+      "id": "scene-0916",
+      "frames": 240,
+      "duration_s": 19.9,
+      "schema": "2.0"
+    },
+    {
+      "id": "scene-1077",
+      "frames": 240,
+      "duration_s": 19.95,
+      "schema": "2.0"
+    },
+    {
+      "id": "scene-1094",
+      "frames": 232,
+      "duration_s": 19.5,
+      "schema": "2.0"
+    },
+    {
+      "id": "scene-1100",
+      "frames": 232,
+      "duration_s": 19.5,
+      "schema": "2.0"
+    },
+    {
+      "id": "scene01",
+      "duration_s": 46.218073968,
+      "record": "scene1.record",
+      "replay_topics": {
+        "/apollo/control": 4620,
+        "/apollo/canbus/chassis": 5769,
+        "/apollo/localization/pose": 5769,
+        "/apollo/perception/obstacles": 5766,
+        "/apollo/prediction": 3984,
+        "/apollo/planning": 822
+      },
+      "targets": [
+        100
+      ],
+      "frame_latency_ms": 63.9,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 11,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 1,
+        "UNKNOWN": 3,
+        "NOT_APPLICABLE": 4
+      },
+      "conclusion_status": "CANDIDATES",
+      "candidates": [
+        "Prediction",
+        "Planning",
+        "Control"
+      ]
+    },
+    {
+      "id": "scene02",
+      "duration_s": 60.001779817,
+      "record": "scene2.record",
+      "replay_topics": {
+        "/apollo/control": 5998,
+        "/apollo/canbus/chassis": 9383,
+        "/apollo/localization/pose": 9383,
+        "/apollo/perception/obstacles": 9380,
+        "/apollo/prediction": 9379,
+        "/apollo/planning": 3507
+      },
+      "targets": [
+        122
+      ],
+      "frame_latency_ms": 10.5,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 5,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 1,
+        "UNKNOWN": 3,
+        "NOT_APPLICABLE": 4
+      },
+      "conclusion_status": "CANDIDATES",
+      "candidates": [
+        "Planning"
+      ]
+    },
+    {
+      "id": "scene03",
+      "duration_s": 25.439900659,
+      "record": "scene3.record",
+      "replay_topics": {
+        "/apollo/control": 2544,
+        "/apollo/canbus/chassis": 2143,
+        "/apollo/localization/pose": 2143,
+        "/apollo/perception/obstacles": 2141,
+        "/apollo/prediction": 1413,
+        "/apollo/planning": 280
+      },
+      "targets": [
+        426,
+        427,
+        428
+      ],
+      "frame_latency_ms": 8.3,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 5,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "UNKNOWN": 4,
+        "NOT_APPLICABLE": 4
+      },
+      "conclusion_status": "CANDIDATES",
+      "candidates": [
+        "Prediction",
+        "Control"
+      ]
+    },
+    {
+      "id": "scene04",
+      "duration_s": 16.914379543,
+      "record": "scene4.record",
+      "replay_topics": {
+        "/apollo/control": 1692,
+        "/apollo/canbus/chassis": 1887,
+        "/apollo/localization/pose": 1887,
+        "/apollo/perception/obstacles": 1885,
+        "/apollo/prediction": 532,
+        "/apollo/planning": 301
+      },
+      "targets": [
+        129,
+        130
+      ],
+      "frame_latency_ms": 8.0,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 6,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 2,
+        "UNKNOWN": 3,
+        "NOT_APPLICABLE": 3
+      },
+      "conclusion_status": "CANDIDATES",
+      "candidates": [
+        "Prediction"
+      ]
+    },
+    {
+      "id": "scene05",
+      "duration_s": 35.057097254,
+      "record": "scene5.record",
+      "replay_topics": {
+        "/apollo/control": 3507,
+        "/apollo/canbus/chassis": 3750,
+        "/apollo/localization/pose": 3750,
+        "/apollo/perception/obstacles": 3748,
+        "/apollo/prediction": 3103,
+        "/apollo/planning": 665
+      },
+      "targets": [
+        602,
+        603
+      ],
+      "frame_latency_ms": 7.3,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 8,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "UNKNOWN": 5,
+        "NOT_APPLICABLE": 3
+      },
+      "conclusion_status": "CANDIDATES",
+      "candidates": [
+        "Prediction"
+      ]
+    },
+    {
+      "id": "scene06",
+      "duration_s": 26.51289746,
+      "record": "scene6.record",
+      "replay_topics": {
+        "/apollo/control": 2652,
+        "/apollo/canbus/chassis": 2443,
+        "/apollo/localization/pose": 2442,
+        "/apollo/perception/obstacles": 2440,
+        "/apollo/prediction": 2438,
+        "/apollo/planning": 538
+      },
+      "targets": [
+        205
+      ],
+      "frame_latency_ms": 6.9,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 7,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "UNKNOWN": 6,
+        "NOT_APPLICABLE": 2
+      },
+      "conclusion_status": "INSUFFICIENT_EVIDENCE",
+      "candidates": []
+    },
+    {
+      "id": "scene07",
+      "duration_s": 32.593945884,
+      "record": "scene7.record",
+      "replay_topics": {
+        "/apollo/control": 3289,
+        "/apollo/canbus/chassis": 1201,
+        "/apollo/localization/pose": 1201,
+        "/apollo/perception/obstacles": 1199,
+        "/apollo/prediction": 1199,
+        "/apollo/planning": 237
+      },
+      "targets": [
+        1351,
+        1352,
+        1353,
+        1354,
+        1355,
+        1356,
+        1357,
+        1358,
+        1359,
+        1360,
+        1361,
+        1362,
+        1363,
+        1364,
+        1365,
+        1366,
+        1367,
+        1368,
+        1369,
+        1370,
+        1371,
+        1372,
+        1373,
+        1374,
+        1375,
+        1376,
+        1377,
+        1378,
+        1379,
+        1380,
+        1381,
+        1382,
+        1383,
+        1384,
+        1385,
+        1386,
+        1387,
+        1388,
+        1389,
+        1390,
+        1391,
+        1392,
+        1393,
+        1394,
+        1395,
+        1396,
+        1397,
+        1398,
+        1399,
+        1400,
+        1401,
+        1402,
+        1403,
+        1404,
+        1405,
+        1406,
+        1407,
+        1408,
+        1409,
+        1410,
+        1411,
+        1412,
+        1413,
+        1414,
+        1415,
+        1416,
+        1417,
+        1418,
+        1419,
+        1420,
+        1421,
+        1422,
+        1423,
+        1424,
+        1425,
+        1426,
+        1427,
+        1428,
+        1429,
+        1430,
+        1431,
+        1432,
+        1433,
+        1434,
+        1435,
+        1436,
+        1437,
+        1438,
+        1439,
+        1440,
+        1441,
+        1442,
+        1443,
+        1444,
+        1445,
+        1446,
+        1447,
+        1448,
+        1449,
+        1450,
+        1451,
+        1452,
+        1453,
+        1454,
+        1455,
+        1456,
+        1457,
+        1458,
+        1459,
+        1460,
+        1461,
+        1462,
+        1463,
+        1464,
+        1465,
+        1473
+      ],
+      "frame_latency_ms": 43.5,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 17,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 1,
+        "UNKNOWN": 5,
+        "NOT_APPLICABLE": 2
+      },
+      "conclusion_status": "CANDIDATES",
+      "candidates": [
+        "Prediction",
+        "Planning"
+      ]
+    },
+    {
+      "id": "scene08",
+      "duration_s": 45.704401774,
+      "record": "scene8.record",
+      "replay_topics": {
+        "/apollo/canbus/chassis": 6161,
+        "/apollo/localization/pose": 6160,
+        "/apollo/perception/obstacles": 6159,
+        "/apollo/planning": 985,
+        "/apollo/prediction": 6157,
+        "/apollo/control": 4566
+      },
+      "targets": [],
+      "frame_latency_ms": 9.3,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 3,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 1,
+        "UNKNOWN": 5,
+        "NOT_APPLICABLE": 2
+      },
+      "conclusion_status": "INSUFFICIENT_EVIDENCE",
+      "candidates": []
+    },
+    {
+      "id": "scene09",
+      "duration_s": 41.171936431,
+      "record": "scene9_1.record.old",
+      "replay_topics": {
+        "/apollo/canbus/chassis": 2200,
+        "/apollo/localization/pose": 2199,
+        "/apollo/perception/obstacles": 2199,
+        "/apollo/control": 3994,
+        "/apollo/prediction": 1111,
+        "/apollo/planning": 355
+      },
+      "targets": [
+        152,
+        153
+      ],
+      "frame_latency_ms": 6.1,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 5,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 2,
+        "UNKNOWN": 3,
+        "NOT_APPLICABLE": 3
+      },
+      "conclusion_status": "CANDIDATES",
+      "candidates": [
+        "Control"
+      ]
+    },
+    {
+      "id": "scene10",
+      "duration_s": 33.680368631,
+      "record": "scene10_1.record",
+      "replay_topics": {
+        "/apollo/canbus/chassis": 1674,
+        "/apollo/localization/pose": 1674,
+        "/apollo/perception/obstacles": 1674,
+        "/apollo/control": 3218,
+        "/apollo/prediction": 474,
+        "/apollo/planning": 236
+      },
+      "targets": [
+        152
+      ],
+      "frame_latency_ms": 2.4,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 34,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 4,
+        "UNKNOWN": 1,
+        "NOT_APPLICABLE": 3
+      },
+      "conclusion_status": "CANDIDATES",
+      "candidates": [
+        "Prediction",
+        "Control",
+        "Planning"
+      ]
+    },
+    {
+      "id": "scene11",
+      "duration_s": 47.377105753,
+      "record": "scene11_1.record",
+      "replay_topics": {
+        "/apollo/canbus/chassis": 2399,
+        "/apollo/localization/pose": 2399,
+        "/apollo/perception/obstacles": 2399,
+        "/apollo/control": 4603,
+        "/apollo/prediction": 1144,
+        "/apollo/planning": 529
+      },
+      "targets": [
+        152
+      ],
+      "frame_latency_ms": 9.2,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 11,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 3,
+        "UNKNOWN": 2,
+        "NOT_APPLICABLE": 3
+      },
+      "conclusion_status": "CANDIDATES",
+      "candidates": [
+        "Prediction",
+        "Control"
+      ]
+    },
+    {
+      "id": "scene12",
+      "duration_s": 60.000547107,
+      "record": "scene12_1.record",
+      "replay_topics": {
+        "/apollo/canbus/chassis": 3084,
+        "/apollo/localization/pose": 3084,
+        "/apollo/perception/obstacles": 3084,
+        "/apollo/control": 5881,
+        "/apollo/prediction": 1423,
+        "/apollo/planning": 735
+      },
+      "targets": [
+        152
+      ],
+      "frame_latency_ms": 4.4,
+      "stl": 19,
+      "samples": 101,
+      "evidence": 46,
+      "verdicts": {
+        "PASS": 0,
+        "FAIL": 3,
+        "UNKNOWN": 2,
+        "NOT_APPLICABLE": 3
+      },
+      "conclusion_status": "CANDIDATES",
+      "candidates": [
+        "Prediction",
+        "Control",
+        "Planning"
+      ]
+    }
+  ],
+  "ws_risk_level": "low"
+}

@@ -1,0 +1,92 @@
+{
+  "id": "3089f4fc8fc04596a87e7f33aa787291",
+  "scene_id": "scene04",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 16.914379543,
+    "target_id": null
+  },
+  "mode": "offline",
+  "conclusion_status": "CANDIDATES",
+  "conclusion": "离线规约与模块核验建议优先排查预测模块，共检出 6 条可回放日志证据。",
+  "execution_steps": [
+    {
+      "id": "validation",
+      "label": "数据检查",
+      "status": "done",
+      "detail": "六个回放话题均有消息",
+      "duration_ms": 0
+    },
+    {
+      "id": "stl_monitoring",
+      "label": "规约监测",
+      "status": "done",
+      "detail": "评估 5 项适用规约，检出 2 项违反",
+      "duration_ms": 69
+    },
+    {
+      "id": "skill_analysis",
+      "label": "异常检测",
+      "status": "done",
+      "detail": "检出 2 项模块异常，触发 1 项门控",
+      "duration_ms": 92
+    },
+    {
+      "id": "evidence",
+      "label": "证据分析",
+      "status": "done",
+      "detail": "生成 6 条可回放证据",
+      "duration_ms": 0
+    },
+    {
+      "id": "report",
+      "label": "报告生成",
+      "status": "running",
+      "detail": "汇总结论与证据并写入本机档案",
+      "duration_ms": null
+    }
+  ],
+  "record_sha256": "7ec3e002d477d586596b2f411bcfd11bf667a2b6a3cf9e944778d2f07051c73a",
+  "stl_evidence": [
+    {
+      "t_s": 10.968096028,
+      "module": "STL",
+      "source": "live_stl_violation",
+      "rule_id": "SAFE_MERGE",
+      "scene_id": "scene04",
+      "skill": "hint-stl-monitor",
+      "title": "突破「路口/汇入安全间距」安全边界",
+      "detail": "在 10.97 秒首次检测到违反「路口/汇入安全间距」安全规约，窗口的整体安全余量未知。",
+      "target_id": null,
+      "seq": null,
+      "record_ns": "1765940098649981252",
+      "id": "E0005",
+      "message_kind": "ego",
+      "observed_message": {
+        "kind": "ego",
+        "ns": "1765940098649981252",
+        "seq": null
+      }
+    },
+    {
+      "t_s": 11.361658537,
+      "module": "STL",
+      "source": "live_stl_violation",
+      "rule_id": "NO_COLLISION",
+      "scene_id": "scene04",
+      "skill": "hint-stl-monitor",
+      "title": "突破「防碰撞安全间距」安全边界",
+      "detail": "在 11.36 秒首次检测到违反「防碰撞安全间距」安全规约，窗口的整体安全余量未知。",
+      "target_id": null,
+      "seq": null,
+      "record_ns": "1765940099043543761",
+      "id": "E0006",
+      "message_kind": "ego",
+      "observed_message": {
+        "kind": "ego",
+        "ns": "1765940099043543761",
+        "seq": null
+      }
+    }
+  ]
+}

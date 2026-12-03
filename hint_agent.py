@@ -10,6 +10,7 @@ impersonating an agent report with offline rules.
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from typing import Any, Callable
@@ -29,6 +30,8 @@ from hint_skills import (
     skill_prediction_timeliness,
     trace_consumption_chain,
 )
+from server.evidence import (EvidenceRegistry, IncompleteAttribution, SubmissionMismatch,
+                             display_speeds, tool_observations, validate_citations)
 from server.model_config import ModelConfigStore, classify_openai_error
 
 
@@ -40,21 +43,22 @@ class AgentDiagnosisError(RuntimeError):
 
 
 class CausalStep(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
     stage: str = Field(min_length=1, max_length=60)
     module: str = Field(min_length=1, max_length=40)
     observation: str = Field(min_length=1, max_length=320)
-    evidence_ids: list[str] = Field(default_factory=list, max_length=8)
+    evidence_ids: list[str] = Field(default_factory=list, max_length=128)
 
 
 class FinalDiagnosisPayload(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
     root_cause_module: str | None = Field(default=None, max_length=40)
-    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    candidate_module: str | None = Field(default=None, max_length=40)
+    confidence: float = Field(ge=0.0, le=1.0)
     conclusion: str = Field(min_length=4, max_length=900)
     rationale: str = Field(min_length=4, max_length=2400)
     causal_chain: list[CausalStep] = Field(default_factory=list, max_length=12)
-    evidence_ids: list[str] = Field(default_factory=list, max_length=20)
+    evidence_ids: list[str] = Field(default_factory=list, max_length=128)
     recommendations: list[str] = Field(default_factory=list, max_length=10)
     limitations: list[str] = Field(default_factory=list, max_length=10)
 
@@ -145,7 +149,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "submit_final_diagnosis",
-            "description": "完成证据核验后提交最终结构化故障诊断结论。所有 evidence_ids 必须来自已知证据列表。",
+            "description": "完成证据核验后提交最终结构化故障诊断结论。所有 evidence_ids 须来自已知证据。可只报单一模块，causal_chain 可为空。若填写链，首环节必须是根因模块并引用其异常证据，后续每条跨模块边要有同一报文链的消费回执。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -153,25 +157,27 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "type": ["string", "null"],
                         "description": "最可能的根因模块（Prediction / Planning / Control / Perception / null 表示证据不足）",
                     },
+                    "candidate_module": {"type": ["string", "null"],
+                                         "description": "根因尚待核验时可填优先排查的模块，并在 evidence_ids 引用本模块日志。"},
                     "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-                    "conclusion": {"type": "string", "description": "一句简洁清晰的中文结论"},
-                    "rationale": {"type": "string", "description": "结合工具核验结果的中文归因推理说明"},
+                    "conclusion": {"type": "string", "minLength": 4, "maxLength": 900, "description": "一句简洁清晰的中文结论"},
+                    "rationale": {"type": "string", "minLength": 4, "maxLength": 2400, "description": "结合工具核验结果的中文归因推理说明"},
                     "causal_chain": {
-                        "type": "array",
+                        "type": "array", "maxItems": 12,
                         "items": {
                             "type": "object",
                             "properties": {
-                                "stage": {"type": "string"},
+                                "stage": {"type": "string", "minLength": 1, "maxLength": 60},
                                 "module": {"type": "string"},
-                                "observation": {"type": "string"},
-                                "evidence_ids": {"type": "array", "items": {"type": "string"}},
+                                "observation": {"type": "string", "minLength": 1, "maxLength": 320},
+                                "evidence_ids": {"type": "array", "maxItems": 128, "items": {"type": "string"}},
                             },
-                            "required": ["stage", "module", "observation"],
+                            "required": ["stage", "module", "observation", "evidence_ids"],
                         },
                     },
-                    "evidence_ids": {"type": "array", "items": {"type": "string"}},
-                    "recommendations": {"type": "array", "items": {"type": "string"}},
-                    "limitations": {"type": "array", "items": {"type": "string"}},
+                    "evidence_ids": {"type": "array", "maxItems": 128, "items": {"type": "string"}},
+                    "recommendations": {"type": "array", "maxItems": 10, "items": {"type": "string"}},
+                    "limitations": {"type": "array", "maxItems": 10, "items": {"type": "string"}},
                 },
                 "required": ["root_cause_module", "confidence", "conclusion", "rationale", "evidence_ids", "recommendations"],
             },
@@ -190,12 +196,12 @@ SYSTEM_PROMPT = """你是基于 HINT 方法的自动驾驶多模块故障诊断�
 4. 低速等价门控：若规划速度与控制参考速度均 ≤0.2m/s，车辆停滞应优先核查上游规划决策，不得仅因低速归咎控制模块。
 5. 传递核实原则：只有下游完整输入头唯一匹配（matched）才能确认消息传递关系；未匹配或缺失引用须如实说明，不得伪造因果链。
 6. 证据不足诚实原则：若所有工具与证据均未发现明确模块故障，root_cause_module 必须填 null，并说明证据不足。
-7. 所有 `evidence_ids` 必须严格从输入提供的已知证据编号（如 E0001）中选择，禁止编造编号。
+7. 每个因果环节均须引用对应模块的证据。根因须引用该模块的异常，跨模块传递须引用两端匹配的 receipt。证据编号来自初始清单及工具实际返回的 registered_evidence。只核实本模块异常时，可仅提交本模块的证据，留空 causal_chain。推测的下游影响写入 limitations。核验不足请提交空根因，可用 candidate_module 给出有日志支持的首选排查方向。
 
 语言与表达规范（极其重要，面向非底层协议开发者的直观报告）：
 8. `root_cause_module` 和 `causal_chain[].module` 字段仍填写标准模块名（Prediction / Planning / Control / Perception / null）供程序解析；
 9. 但所有面向人类阅读的文本字段（`conclusion`、`rationale`、`causal_chain[].stage`、`causal_chain[].observation`、`recommendations`、`limitations`）**必须使用通俗、直白、流畅的中文**：
-   - 必须保留**精确秒数**（如「35.00 秒」「43.20 秒」「43.35 秒」）和**具体物理数值**（如「偏差 82.6 米」「车速 5.6 m/s」）以体现严谨性；
+   - 必须保留**精确秒数**（如「35.00 秒」「43.20 秒」「43.35 秒」）和**具体物理数值**（如「偏差 82.6 米」「车速 20.2 km/h」）以体现严谨性；
    - **禁止**直接堆砌英文代码常量、协议字段名或括号缩写（例如禁止写 NO_COLLISION、NO_STUCK、SAFE_MERGE、STOP_REASON_OBSTACLE、PLANNING_ERROR、is_static=true、priority=IGNORE、exact_ref_point_matched=false、unmatched、E0001 或 #142431 这类内部报文序号）；
    - 请直接用中文表达含义，例如：写「防碰撞安全间距」而非「NO_COLLISION」，写「停车避让决策」而非「STOP_REASON_OBSTACLE」，写「将行驶中的目标误判为静止」而非「is_static=true」，写「预测模块 / 规划模块 / 控制模块」而非英文模块名，写「目标 100」而非「#100」。"""
 
@@ -246,7 +252,7 @@ def humanize_chinese_text(text: str) -> str:
     out = re.sub(r"(预测|规划|控制|感知|定位)模块\s*模块", r"\1模块", out)
     out = re.sub(r"（\s*）|\(\s*\)", "", out)
     out = re.sub(r"\s{2,}", " ", out)
-    return out.strip()
+    return display_speeds(out.strip())
 
 
 def _compact_json(obj: Any, max_chars: int = 4200) -> str:
@@ -271,6 +277,7 @@ def run_hint_agent(
     settings: dict[str, Any],
     cancelled: Callable[[], bool],
     on_trace: Callable[[dict[str, Any]], None] | None = None,
+    call_audit: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Execute the real multi-step OpenAI-compatible HINT tool-calling agent."""
     max_steps = max(2, min(10, int(settings.get("max_agent_steps") or 6)))
@@ -282,7 +289,13 @@ def run_hint_agent(
     timeout_s = float(credentials.get("timeout_s") or 60.0)
     max_tokens = int(credentials.get("max_tokens") or 2048)
 
-    valid_evidence_ids = {e["id"] for e in evidence_list}
+    registry = EvidenceRegistry(info["id"], start_s, end_s, target_id, origin_ns=info.get("start_ns"))
+    for item in evidence_list:
+        if registry.register(item) != item["id"]:
+            raise AgentDiagnosisError("invalid_evidence", "初始证据的场景、时间窗或编号不一致。")
+    evidence_list[:] = registry.rows
+    # Every registered initial ID must also be available to the model.
+    visible_ids = {item["id"] for item in registry.rows}
 
     initial_context = {
         "scene": {
@@ -296,6 +309,7 @@ def run_hint_agent(
         "live_stl_monitor": {
             "applicable": stl_result.get("applicable"),
             "map_available": stl_result.get("map_available"),
+            "verdict_counts": stl_result.get("verdict_counts") or {},
             "violation_interval": stl_result.get("violation_interval"),
             "violations": [
                 {
@@ -326,11 +340,12 @@ def run_hint_agent(
                 "module": e["module"],
                 "source": e["source"],
                 "title": e["title"],
-                "detail": e["detail"],
+                "detail": e["detail"][:160],
                 "target_id": e.get("target_id"),
                 "seq": e.get("seq"),
+                "record_ns": e.get("record_ns"),
             }
-            for e in evidence_list[:40]
+            for e in evidence_list
         ],
     }
 
@@ -344,10 +359,12 @@ def run_hint_agent(
     ]
 
     tool_calls_log: list[dict[str, Any]] = []
-    llm_calls_meta: list[dict[str, Any]] = []
-    total_prompt_tokens = 0
-    total_completion_tokens = 0
+    llm_calls_meta = call_audit if call_audit is not None else []
     total_latency_ms = 0
+    correction_sent = False
+    review_reason = None
+    pending_links = []
+    proposed_candidate = None
     submitted: FinalDiagnosisPayload | None = None
 
     def _execute_tool(name: str, args: dict[str, Any]) -> Any:
@@ -357,16 +374,15 @@ def run_hint_agent(
                 info,
                 float(args.get("anchor_s", start_s)),
                 min(2.0, max(0.1, float(args.get("half_window_s", 0.5)))),
+                window_s=(start_s, end_s),
             )
         if name == "trace_consumption_chain":
             return trace_consumption_chain(db, info, float(args.get("t_s", start_s)))
         if name == "run_diagnostic_skill":
             sk = str(args.get("skill_name") or "")
-            s0 = max(0.0, float(args.get("start_s", start_s)))
-            s1 = min(float(info["duration_s"]), float(args.get("end_s", end_s)))
-            if s1 < s0:
-                s0, s1 = start_s, end_s
-            tid = args.get("target_id", target_id)
+            s0 = float(args.get("start_s", start_s))
+            s1 = float(args.get("end_s", end_s))
+            tid = args.get("target_id") if args.get("target_id") is not None else target_id
             tid = int(tid) if tid is not None else None
             if sk == "prediction-fidelity":
                 return skill_prediction_fidelity(db, info, s0, s1, target_id=tid, settings=settings)
@@ -397,8 +413,10 @@ def run_hint_agent(
             return {
                 "t_s": round(ts, 4),
                 "obstacle_id": oid,
-                "perceived": {k: obj.get(k) for k in ("x", "y", "speed_mps", "type", "length", "width")} if obj else None,
+                "perceived": {**{k: obj.get(k) for k in ("x", "y", "speed_mps", "type", "length", "width")},
+                              "message": snap["messages"]["objects"]} if obj else None,
                 "prediction": {
+                    "message": snap["messages"]["prediction"],
                     "pred_seq": pred.get("pred_seq"),
                     "is_static": pred.get("is_static"),
                     "priority": pred.get("priority"),
@@ -412,21 +430,82 @@ def run_hint_agent(
         return {"error": f"未注册工具：{name}"}
 
     def _validate_payload(raw_dict: dict[str, Any]) -> FinalDiagnosisPayload:
+        encoded = json.dumps(raw_dict, ensure_ascii=False)
+        if (len(api_key) >= 6 and api_key in encoded) or re.search(r"\bsk-[a-zA-Z0-9_-]{20,}", encoded):
+            raise AgentDiagnosisError("invalid_output", "模型回复包含敏感内容，已拒绝保存。")
         parsed = FinalDiagnosisPayload.model_validate(raw_dict)
-        if parsed.root_cause_module not in ALLOWED_MODULES:
+        if parsed.root_cause_module not in ALLOWED_MODULES or parsed.candidate_module not in ALLOWED_MODULES:
             raise AgentDiagnosisError(
                 "invalid_output",
-                f"模型返回了不支持的模块名称：{parsed.root_cause_module}",
+                "模型返回了不支持的模块名称。",
             )
-        bad_refs = [eid for eid in parsed.evidence_ids if eid not in valid_evidence_ids]
-        if bad_refs:
-            raise AgentDiagnosisError(
-                "invalid_output",
-                f"模型引用了不存在的证据编号：{', '.join(bad_refs)}，已拒绝采纳。",
-            )
-        for step in parsed.causal_chain:
-            step.evidence_ids = [eid for eid in step.evidence_ids if eid in valid_evidence_ids]
+        try:
+            prose = [parsed.conclusion, parsed.rationale, *parsed.limitations, *parsed.recommendations,
+                     *(step.observation for step in parsed.causal_chain)]
+            registry.resolve(re.findall(r"(?<![A-Za-z0-9])E[0-9]{4,}(?![0-9])", " ".join(prose)))
+            validate_citations(registry, parsed, tool_calls_log)
+        except IncompleteAttribution:
+            raise
+        except ValueError as exc:
+            raise AgentDiagnosisError("invalid_output", "模型引用了不存在的证据编号或范围无效。") from exc
+        if parsed.candidate_module and not any(
+            e["module"] == parsed.candidate_module for e in registry.resolve(parsed.evidence_ids)
+        ):
+            raise SubmissionMismatch("候选模块需引用该模块的真实观测。")
+        completed = {e["tool"] for e in tool_calls_log if e["status"] == "completed"}
+        if not completed:
+            # A successful empty query can yield an honest abstention only.
+            parsed.conclusion = "所选窗口的工具查询未获得可回放观测，根因未知。"
+            parsed.rationale = "请补充目标或模块日志后再次核查。"
+            parsed.recommendations = ["核对时间窗和日志话题后重新诊断。"]
+            parsed.limitations = ["可引用的工具观测不足。"]
+        else:
+            account = " ".join([parsed.conclusion, parsed.rationale] + [s.observation for s in parsed.causal_chain])
+            for tool in TOOL_SCHEMAS[:-1]:
+                name = tool["function"]["name"]
+                if name in account and name not in completed:
+                    raise SubmissionMismatch("所报工具缺少成功执行记录，请按实际工具轨迹修正。")
+        refs = set(parsed.evidence_ids).union(*(s.evidence_ids for s in parsed.causal_chain))
+        if not refs <= visible_ids:
+            raise SubmissionMismatch("引用的编号尚未展示，请从已返回证据中选择。")
         return parsed
+
+    def assess_submission(raw: dict, step: int) -> str | None:
+        """Accept, retain a scoped hypothesis, or request one correction within the same budget."""
+        nonlocal submitted, correction_sent, review_reason, pending_links, proposed_candidate
+        try:
+            submitted = _validate_payload(raw)
+        except ValidationError:
+            raise AgentDiagnosisError("invalid_output", "模型提交的诊断结构无效。") from None
+        except IncompleteAttribution as exc:
+            draft = FinalDiagnosisPayload.model_validate(raw)
+            candidate = draft.root_cause_module or draft.candidate_module
+            own = [e["id"] for e in registry.resolve(draft.evidence_ids)
+                   if e["module"] == candidate]
+            proposed_candidate = (
+                {"module": candidate, "evidence_ids": own, "status": "hypothesis"} if own and candidate else None
+            )
+            if isinstance(exc, SubmissionMismatch) and not correction_sent and step < max_steps:
+                correction_sent = True
+                entry = {"step": step, "tool": "submit_final_diagnosis", "status": "needs_correction",
+                         "args": {}, "candidate": proposed_candidate, "summary": str(exc), "duration_ms": 0}
+                tool_calls_log.append(entry)
+                if on_trace:
+                    on_trace(entry)
+                references = {
+                    module: [row["id"] for row in registry.rows if row["module"] == module]
+                    for module in {candidate, *(item.module for item in draft.causal_chain)}
+                    if module in ALLOWED_MODULES and module
+                }
+                return json.dumps({
+                    "error": str(exc),
+                    "evidence_by_module": references,
+                    "instruction": "按模块核对引用。可只提交已核实的本模块异常，留空传播链；缺少根因证据时填 null。",
+                }, ensure_ascii=False)
+            review_reason = str(exc)
+            pending_links = [{"module": item.module, "evidence_ids": item.evidence_ids, "status": "unverified"}
+                             for item in draft.causal_chain if item.module in ALLOWED_MODULES]
+        return None
 
     with OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s, max_retries=0) as client:
         for step_idx in range(1, max_steps + 1):
@@ -463,7 +542,8 @@ def run_hint_agent(
                     error_code=code,
                     error_message=msg,
                 )
-                raise AgentDiagnosisError(code, msg) from exc
+                llm_calls_meta.append({"step": step_idx, "status": "failed", "error_code": code, "latency_ms": lat})
+                raise AgentDiagnosisError(code, msg) from None
 
             lat = int((time.perf_counter() - t0) * 1000)
             total_latency_ms += lat
@@ -471,10 +551,6 @@ def run_hint_agent(
             p_tok = getattr(usage, "prompt_tokens", None) if usage else None
             c_tok = getattr(usage, "completion_tokens", None) if usage else None
             t_tok = getattr(usage, "total_tokens", None) if usage else None
-            if isinstance(p_tok, int):
-                total_prompt_tokens += p_tok
-            if isinstance(c_tok, int):
-                total_completion_tokens += c_tok
             config_store.record_usage(
                 profile_id=profile_id,
                 provider=provider,
@@ -493,6 +569,7 @@ def run_hint_agent(
                     "response_id": getattr(response, "id", None),
                     "prompt_tokens": p_tok,
                     "completion_tokens": c_tok,
+                    "total_tokens": t_tok,
                     "latency_ms": lat,
                 }
             )
@@ -528,21 +605,26 @@ def run_hint_agent(
                     try:
                         fn_args = json.loads(tc.function.arguments or "{}")
                         if not isinstance(fn_args, dict):
-                            fn_args = {}
+                            raise ValueError("工具参数需要 JSON 对象")
                     except ValueError as exc:
                         if fn_name == "submit_final_diagnosis":
+                            if not correction_sent and step_idx < max_steps:
+                                correction_sent = True
+                                messages.append({"role": "tool", "tool_call_id": tc.id,
+                                                 "content": "提交的 JSON 无法解析。请简短重提，只引用关键证据。"})
+                                continue
                             raise AgentDiagnosisError(
                                 "invalid_output", "模型提交的最终诊断 JSON 参数格式非法。"
                             ) from exc
-                        fn_args = {}
+                        fn_args = None
 
                     if fn_name == "submit_final_diagnosis":
-                        try:
-                            submitted = _validate_payload(fn_args)
-                        except ValidationError as exc:
-                            raise AgentDiagnosisError(
-                                "invalid_output", f"模型输出未通过诊断结构校验：{exc.errors()[0].get('msg', '')}"
-                            ) from exc
+                        feedback = assess_submission(fn_args, step_idx)
+                        if feedback:
+                            messages.append({"role": "tool", "tool_call_id": tc.id, "content": feedback})
+                            continue
+                        if submitted is None:
+                            break
                         trace_entry = {
                             "step": step_idx,
                             "tool": fn_name,
@@ -556,22 +638,34 @@ def run_hint_agent(
                             on_trace(trace_entry)
                         break
 
+                    tool_ids: list[str] = []
                     tool_t0 = time.perf_counter()
                     try:
+                        _validate_tool_args(fn_name, fn_args, registry)
                         tool_out = _execute_tool(fn_name, fn_args)
-                        tool_status = "completed"
+                        if tool_out.get("error"):
+                            raise ValueError(tool_out["error"])
                         tool_summary = _summarize_tool_output(fn_name, tool_out)
+                        source_call = {"tool": fn_name, "args": fn_args, "summary": tool_summary}
+                        for observation in tool_observations(fn_name, tool_out, tool_summary):
+                            eid = registry.register(observation, call=source_call)
+                            if eid and eid not in tool_ids:
+                                tool_ids.append(eid)
+                        evidence_list[:] = registry.rows
+                        tool_status = "completed" if tool_ids else "no_observations"
                     except Exception as exc:
-                        tool_out = {"error": str(exc)}
+                        reason = str(exc).replace(api_key, "[已隐藏]")[:160]
+                        tool_out = {"error": reason}
                         tool_status = "error"
-                        tool_summary = f"工具执行失败：{exc}"
+                        tool_summary = f"工具执行失败：{reason}"
                     tool_ms = int((time.perf_counter() - tool_t0) * 1000)
 
                     trace_entry = {
                         "step": step_idx,
                         "tool": fn_name,
-                        "args": fn_args,
+                        "args": fn_args if tool_status != "error" else {},
                         "status": tool_status,
+                        "evidence_ids": tool_ids,
                         "duration_ms": tool_ms,
                         "summary": tool_summary,
                     }
@@ -579,26 +673,33 @@ def run_hint_agent(
                     if on_trace:
                         on_trace(trace_entry)
 
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "content": _compact_json(tool_out),
-                        }
-                    )
+                    refs = [{k: registry.by_id[eid].get(k) for k in
+                             ("id", "module", "source", "t_s", "record_ns", "seq", "target_id", "receipt", "detail")}
+                            for eid in tool_ids]
+                    messages.append({
+                        "role": "tool", "tool_call_id": tc.id,
+                        "content": json.dumps({"status": tool_status, "registered_evidence": refs,
+                                               "result_excerpt": _compact_json(tool_out)}, ensure_ascii=False),
+                    })
+                    visible_ids.update(tool_ids)
 
-                if submitted is not None:
+                if submitted is not None or review_reason:
                     break
             else:
-                # Model answered directly with JSON text instead of tool call
                 raw_text = (assistant_msg.content or "").strip()
-                parsed_direct = _try_parse_json_object(raw_text)
-                if parsed_direct and "conclusion" in parsed_direct:
-                    try:
-                        submitted = _validate_payload(parsed_direct)
-                        break
-                    except ValidationError:
-                        pass
+                # Older compatible providers sometimes submit their final JSON as text.
+                text = raw_text.removeprefix("```json").removesuffix("```").strip()
+                try:
+                    direct = json.loads(text)
+                except ValueError:
+                    direct = None
+                if isinstance(direct, dict) and "root_cause_module" in direct:
+                    feedback = assess_submission(direct, step_idx)
+                    if feedback:
+                        messages.extend([{"role": "assistant", "content": raw_text},
+                                         {"role": "user", "content": feedback}])
+                        continue
+                    break
                 messages.append({"role": "assistant", "content": raw_text})
                 messages.append(
                     {
@@ -607,9 +708,22 @@ def run_hint_agent(
                     }
                 )
 
+    usage_summary = {
+        "calls": len(llm_calls_meta),
+        **{key: sum(c[key] for c in llm_calls_meta) if llm_calls_meta and all(isinstance(c[key], int) for c in llm_calls_meta) else None
+           for key in ("prompt_tokens", "completion_tokens", "total_tokens")},
+        "total_latency_ms": total_latency_ms,
+    }
     if submitted is None:
-        raise AgentDiagnosisError("invalid_output", "模型在最大推理步数内未提交合法的结构化诊断结论。")
+        if review_reason is None:
+            raise AgentDiagnosisError("invalid_output", "已达推理预算，模型未提交结构化结论。")
+        return {"status": "pending_verification", "provider": provider, "model": model,
+                "root_cause_module": None, "confidence": None, "evidence_ids": [],
+                "causal_chain": [], "candidate": proposed_candidate, "unverified_steps": pending_links, "tool_calls": tool_calls_log,
+                "llm_calls": llm_calls_meta, "usage": usage_summary, "limitations": [review_reason],
+                "conclusion": "已完成日志分析，根因尚待核验"}
 
+    evidence_list[:] = registry.rows
     clean_chain = []
     for c in submitted.causal_chain:
         item = c.model_dump()
@@ -623,7 +737,12 @@ def run_hint_agent(
         "model": model,
         "profile_id": profile_id,
         "root_cause_module": submitted.root_cause_module,
-        "confidence": round(float(submitted.confidence), 3),
+        "candidate": {"module": submitted.candidate_module, "status": "hypothesis",
+                      "evidence_ids": [e["id"] for e in registry.resolve(submitted.evidence_ids)
+                                       if e["module"] == submitted.candidate_module]}
+                     if submitted.candidate_module and not submitted.root_cause_module else None,
+        "confidence": round(float(submitted.confidence), 3) if submitted.root_cause_module else None,
+        "confidence_source": "model_self_assessment",
         "conclusion": humanize_chinese_text(submitted.conclusion),
         "rationale": humanize_chinese_text(submitted.rationale),
         "causal_chain": clean_chain,
@@ -632,28 +751,33 @@ def run_hint_agent(
         "limitations": [humanize_chinese_text(l) for l in submitted.limitations],
         "tool_calls": tool_calls_log,
         "llm_calls": llm_calls_meta,
-        "usage": {
-            "calls": len(llm_calls_meta),
-            "prompt_tokens": total_prompt_tokens,
-            "completion_tokens": total_completion_tokens,
-            "total_tokens": total_prompt_tokens + total_completion_tokens,
-            "total_latency_ms": total_latency_ms,
-        },
+        "usage": usage_summary,
     }
 
 
-def _try_parse_json_object(text: str) -> dict[str, Any] | None:
-    if not text:
-        return None
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        return None
-    try:
-        obj = json.loads(text[start : end + 1])
-        return obj if isinstance(obj, dict) else None
-    except ValueError:
-        return None
+def _validate_tool_args(name: str, args: dict | None, registry: EvidenceRegistry) -> None:
+    schema = next((t["function"]["parameters"] for t in TOOL_SCHEMAS if t["function"]["name"] == name), None)
+    if schema is None or args is None:
+        raise ValueError("工具名称或参数无效。")
+    if set(args) - schema["properties"].keys() or set(schema["required"]) - args.keys():
+        raise ValueError("查询参数缺失或包含未知字段。")
+    for key, val in args.items():
+        spec = schema["properties"][key]
+        kind = spec["type"]
+        if val is None and isinstance(kind, list) and "null" in kind:
+            continue
+        if "enum" in spec and val not in spec["enum"]:
+            raise ValueError("查询参数不在允许的选项内。")
+        if kind == "number" and (type(val) not in (int, float) or not math.isfinite(val)):
+            raise ValueError("查询时刻与窗口须为有限数值。")
+        if (kind == "integer" or isinstance(kind, list) and "integer" in kind) and type(val) is not int:
+            raise ValueError("目标编号及采样条数须为整数。")
+        if key in ("start_s", "end_s", "t_s", "anchor_s") and not registry.contains_time(val):
+            raise ValueError("查询超出本次诊断时间窗。")
+        if key in ("target_id", "obstacle_id") and registry.target is not None and registry.target != val:
+            raise ValueError("查询目标与本次诊断不一致。")
+    if args.get("start_s", registry.start) > args.get("end_s", registry.end):
+        raise ValueError("查询窗口起点晚于终点。")
 
 
 def _summarize_tool_output(name: str, out: Any) -> str:
@@ -663,7 +787,10 @@ def _summarize_tool_output(name: str, out: Any) -> str:
         return str(out["error"])[:120]
     if name == "get_speed_alignment_snapshot":
         anc = out.get("anchor") or {}
-        return f"在 {out.get('anchor_s')} 秒核对车速：规划目标 {anc.get('plan_v_mps')} m/s，控制参考 {anc.get('control_speed_ref_mps')} m/s，实测 {anc.get('chassis_speed_mps')} m/s"
+        def speed(key):
+            value = anc.get(key)
+            return "无数据" if value is None else f"{value * 3.6:.1f} km/h"
+        return f"在 {out.get('anchor_s'):.2f} 秒核对车速：规划目标 {speed('plan_v_mps')}，控制参考 {speed('control_speed_ref_mps')}，实测 {speed('chassis_speed_mps')}"
     if name == "trace_consumption_chain":
         ds = out.get("downstream") or {}
         up = out.get("upstream_receipts") or []
@@ -673,16 +800,25 @@ def _summarize_tool_output(name: str, out: Any) -> str:
             f"{m_map.get(r.get('from'), r.get('from'))}→{m_map.get(r.get('to'), r.get('to'))}{st_map.get(r.get('status'), '未核实')}"
             for r in up
         )
-        direct_txt = "已直接传递至下游规划" if ds.get("directly_consumed") else "处于规划采样间隙"
+        if ds.get("ambiguous"):
+            direct_txt = "上游消息标识存在歧义"
+        elif ds.get("directly_consumed"):
+            direct_txt = "已直接传递至下游规划"
+        elif ds.get("nearest_consumed"):
+            direct_txt = "相邻采样时刻有消费记录"
+        else:
+            direct_txt = "本帧未核实下游消费"
         return f"在 {out.get('t_s')} 秒核验传递链：{statuses}（{direct_txt}）"
     if name == "run_diagnostic_skill":
         st_zh = {"anomalous": "检出异常", "passed": "正常通过", "not_applicable": "不适用"}.get(out.get("status"), "")
-        return f"{out.get('title') or out.get('skill')}（{st_zh}）：{out.get('summary', '')}"[:140]
+        return display_speeds(f"{out.get('title') or out.get('skill')}（{st_zh}）：{out.get('summary', '')}")[:140]
     if name == "inspect_module_window":
         mod_zh = {"prediction": "预测模块", "planning": "规划模块", "control": "控制模块"}.get(str(out.get("module")).lower(), str(out.get("module")))
         return f"核查{mod_zh}时间窗，共 {out.get('total_messages', 0)} 帧记录，抽样 {len(out.get('samples') or [])} 帧"
     if name == "get_obstacle_forecast_detail":
         pr = out.get("prediction") or {}
-        st_txt = "判定静止" if pr.get("is_static") else "判定运动"
+        if not pr:
+            return f"在 {out['t_s']:.2f} 秒检查目标 {out['obstacle_id']}，未查到预测消息。"
+        st_txt = {True: "判定静止", False: "判定运动"}.get(pr.get("is_static"), "运动标记缺失")
         return f"在 {out.get('t_s')} 秒检查目标 {out.get('obstacle_id')}：{st_txt}，输出 {pr.get('mode_count') or 0} 条预测轨迹"
     return "已完成数据核查"

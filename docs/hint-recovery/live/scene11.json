@@ -1,0 +1,111 @@
+{
+  "scene": "scene11",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 47.377105753,
+    "target_id": null
+  },
+  "record_sha256": "b81e83298232be08180a70338d70d977faeb51fbe2031c9e8d0d1c3984f8449e",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "eb7916006216482d9bbebf282ee04fa9",
+  "agent_status": "pending_verification",
+  "root": null,
+  "candidates": [
+    {
+      "module": "Prediction",
+      "evidence_ids": [
+        "E0007",
+        "E0009",
+        "E0011",
+        "E0029",
+        "E0030"
+      ],
+      "role": "PRIMARY_CANDIDATE",
+      "score": 92
+    },
+    {
+      "module": "Control",
+      "evidence_ids": [
+        "E0001",
+        "E0003",
+        "E0005",
+        "E0006"
+      ],
+      "role": "SECONDARY_OR_PROPAGATED",
+      "score": 90
+    }
+  ],
+  "agent_candidate": {
+    "module": "Prediction",
+    "evidence_ids": [
+      "E0007",
+      "E0009",
+      "E0011",
+      "E0029",
+      "E0030",
+      "E0014"
+    ],
+    "status": "hypothesis"
+  },
+  "evidence_ids": [],
+  "reason": [
+    "因果环节缺少对应模块或已核实传递的证据。"
+  ],
+  "calls": [
+    [
+      "success",
+      4401,
+      206,
+      4607
+    ],
+    [
+      "success",
+      9824,
+      302,
+      10126
+    ],
+    [
+      "success",
+      12350,
+      1968,
+      14318
+    ],
+    [
+      "success",
+      14451,
+      1972,
+      16423
+    ]
+  ],
+  "tools": [
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "no_observations"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "run_diagnostic_skill",
+      "status": "completed"
+    }
+  ]
+}

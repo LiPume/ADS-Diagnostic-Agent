@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Archive, Download, ExternalLink, History as HistoryIcon, X } from "lucide-react";
+import { humanizeReportText } from "./reportAdapter";
 import { decodeReportV2, type ReportV2 } from "../features/diagnosis/contracts";
 import { fmt, scenePath, url, useResource } from "./data";
 import type { History, Report } from "./data";
@@ -128,7 +129,7 @@ export function UnifiedReportArchive({
 
               {activeSaved && (
                 <div className="ads-archive-preview">
-                  <p className="ads-archive-preview__conclusion">{activeSaved.conclusion}</p>
+                  <p className="ads-archive-preview__conclusion">{humanizeReportText(activeSaved.conclusion)}</p>
                   <div className="ads-archive-actions">
                     <button
                       type="button"

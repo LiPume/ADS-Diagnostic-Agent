@@ -80,7 +80,7 @@ import {
 } from "./ApolloCockpitPanels";
 import { ModelSettingsModal, ModelStatusPill } from "./ModelSettingsModal";
 import { EvidenceChainGraph, type ModuleNodeId } from "./EvidenceChainGraph";
-import { ScenePreviewThumb } from "./Plots";
+import { renderScenePreview } from "./Plots";
 import {
   UnifiedTimeline,
   apolloEventsToMarkers,
@@ -91,7 +91,8 @@ import {
   API_BASE,
   WS_BASE,
   fmt,
-  interpolateMotionAt,
+  formatSpeed,
+  isAnomaly,
   request,
   scenePath,
   useJob,
@@ -394,6 +395,7 @@ export default function ProductRoot() {
   // Sync URL query cleanly on scene change (no page reload, unified single app!)
   useEffect(() => {
     if (viewPhase === "site") return;
+    if (initialSceneParam && selectedSceneId === initialSceneParam && selectedEntry.id !== initialSceneParam) return;
     const u = new URL(window.location.href);
     u.searchParams.set("scene", selectedEntry.id);
     u.searchParams.set("source", isApollo ? "apollo" : "nuscenes");
@@ -419,35 +421,29 @@ export default function ProductRoot() {
     }
   }, [importJob.job]);
 
-  // Preload lightweight Apollo environment previews for Apollo cards when in cockpit entry
-  const [envCache, setEnvCache] = useState<Record<string, ApolloEnvironment>>({});
+  const [scenePreviews, setScenePreviews] = useState<Record<string, string>>({});
+  const previewsRef = useRef(scenePreviews);
+  previewsRef.current = scenePreviews;
+  const [assetRevision, bumpAssetRevision] = useState(0);
+  // Each thumbnail retains only a tiny raster, never a scene's complete map and tracks.
   useEffect(() => {
-    if (viewPhase === "site") return;
-    const apolloIds = allUnifiedScenes
-      .filter((s) => s.sourceKind === "apollo")
-      .map((s) => s.id);
-    if (!apolloIds.length) return;
-    let cancelled = false;
-    const loadMissing = async () => {
-      for (const sid of apolloIds) {
-        if (cancelled || envCache[sid]) continue;
+    if (viewPhase === "site" || cockpitScreen !== "entry") return;
+    const controller = new AbortController();
+    const load = async () => {
+      for (const entry of displayedScenes) {
+        if (controller.signal.aborted) break;
+        if (entry.sourceKind !== "apollo" || entry.id === selectedEntry.id || entry.id in previewsRef.current) continue;
         try {
-          const env = await request<ApolloEnvironment>(
-            scenePath(sid) + "/environment",
-          );
-          if (!cancelled) {
-            setEnvCache((prev) => (prev[sid] ? prev : { ...prev, [sid]: env }));
-          }
-        } catch {
-          /* Non-blocking thumbnail fetch */
-        }
+          const env = await request<ApolloEnvironment>(scenePath(entry.id) + "/environment", { signal: controller.signal });
+          if (controller.signal.aborted) break;
+          const thumbnail = renderScenePreview(env);
+          setScenePreviews((prev) => ({ ...prev, [entry.id]: thumbnail }));
+        } catch { /* The scene remains selectable if its preview fails. */ }
       }
     };
-    void loadMissing();
-    return () => {
-      cancelled = true;
-    };
-  }, [allUnifiedScenes, envCache, viewPhase]);
+    void load();
+    return () => controller.abort();
+  }, [cockpitScreen, displayedScenes, selectedEntry.id, viewPhase]);
 
   // =========================================================================
   // A. NUSCENES REAL-ROAD STATE & PLAYBACK
@@ -532,8 +528,9 @@ export default function ProductRoot() {
         return;
       pendingWsDiagRef.current = null;
       try {
-        setWsDiagnosis(JSON.parse(ev.data) as DiagnosisResult);
-        setRoadError(null);
+        const response = JSON.parse(ev.data);
+        setWsDiagnosis(response.error ? null : response as DiagnosisResult);
+        setRoadError(response.error ? String(response.error) : null);
       } catch {
         setRoadError("后端返回的数据不是合法 JSON。");
       } finally {
@@ -880,13 +877,19 @@ export default function ProductRoot() {
   );
   const apolloEnvRes = useResource<ApolloEnvironment>(
     isApollo ? scenePath(selectedEntry.id) + "/environment" : null,
-    catalogRevision,
+    assetRevision,
   );
-  const apolloEnv = apolloEnvRes?.value ?? envCache[selectedEntry.id];
+  const apolloEnv = apolloEnvRes?.value;
+  useEffect(() => {
+    if (!apolloEnv) return;
+    const thumbnail = renderScenePreview(apolloEnv);
+    setScenePreviews((prev) => ({ ...prev, [apolloEnv.scene_id]: thumbnail }));
+  }, [apolloEnv]);
   const apolloScene = apolloSceneInfo?.value ?? apolloCatalogMeta;
   const apolloDuration = apolloScene?.duration_s ?? 0;
 
   const [apolloTime, setApolloTime] = useState(0);
+  const apolloTimeRef = useRef(0);
   const [apolloQueryTime, setApolloQueryTime] = useState(0);
   const [apolloPlaying, setApolloPlaying] = useState(false);
   const [apolloRate, setApolloRate] = useState(1);
@@ -907,19 +910,7 @@ export default function ProductRoot() {
     kind: string;
   }>({ open: false, kind: "planning" });
   const [diagnosisMode, setDiagnosisMode] = useState<"offline" | "agent">("offline");
-  const userToggledModeRef = useRef(false);
-
-  // Auto-select agent mode once user has a connected profile (unless they explicitly toggled)
-  useEffect(() => {
-    if (!userToggledModeRef.current && modelSnapshot?.status === "connected") {
-      setDiagnosisMode("agent");
-    }
-  }, [modelSnapshot?.status]);
-
-  const handleDiagnosisModeChange = useCallback((m: "offline" | "agent") => {
-    userToggledModeRef.current = true;
-    setDiagnosisMode(m);
-  }, []);
+  const handleDiagnosisModeChange = setDiagnosisMode;
 
   const apolloDiagJob = useJob<Report>();
   const [adaptedApolloReport, setAdaptedApolloReport] =
@@ -945,6 +936,7 @@ export default function ProductRoot() {
       dur,
       Math.max(0, apolloScene.first_ego_s ?? apolloScene.preview_t_s ?? 0),
     );
+    apolloTimeRef.current = startT;
     setApolloTime(startT);
     setApolloQueryTime(startT);
     setApolloPlaying(true); // Start dynamic 3D motion right away like nuScenes!
@@ -959,55 +951,43 @@ export default function ProductRoot() {
     apolloDiagJob.reset();
   }, [apolloDiagJob, apolloScene, isApollo]);
 
-  // Smooth 60fps requestAnimationFrame playback loop for Apollo!
+  // One playhead drives the renderer. Publish text at 12 Hz and fetch snapshots at 7 Hz.
   useEffect(() => {
-    if (!isApollo || !apolloPlaying || apolloDuration <= 0) return;
+    if (!isApollo || !apolloPlaying || apolloDuration <= 0 || viewPhase === "site") return;
     let raf = 0;
     let prev = performance.now();
+    let lastDisplay = 0;
+    let lastQuery = 0;
+    const resetWallClock = () => { prev = performance.now(); };
+    document.addEventListener("visibilitychange", resetWallClock);
     const step = (now: number) => {
-      const dt = Math.min(0.08, (now - prev) / 1000);
+      const elapsed = Math.max(0, now - prev) / 1000;
       prev = now;
-      setApolloTime((cur) => {
-        const next = cur + dt * apolloRate;
-        if (next >= apolloDuration) {
-          if (cockpitScreen === "entry") {
-            return Math.min(apolloDuration, apolloScene?.first_ego_s ?? 0);
-          }
-          setApolloPlaying(false);
-          return apolloDuration;
-        }
-        return next;
-      });
+      const t = Math.min(apolloDuration, apolloTimeRef.current + elapsed * apolloRate);
+      if (t >= apolloDuration && cockpitScreen !== "entry") {
+        apolloTimeRef.current = t;
+        setApolloTime(t);
+        setApolloQueryTime(t);
+        setApolloPlaying(false);
+        return;
+      }
+      apolloTimeRef.current = t >= apolloDuration ? apolloScene?.first_ego_s ?? 0 : t;
+      if (now - lastDisplay >= 80) {
+        setApolloTime(apolloTimeRef.current);
+        lastDisplay = now;
+      }
+      if (now - lastQuery >= 140) {
+        setApolloQueryTime(apolloTimeRef.current);
+        lastQuery = now;
+      }
       raf = window.requestAnimationFrame(step);
     };
     raf = window.requestAnimationFrame(step);
-    return () => window.cancelAnimationFrame(raf);
-  }, [
-    apolloDuration,
-    apolloPlaying,
-    apolloRate,
-    apolloScene?.first_ego_s,
-    cockpitScreen,
-    isApollo,
-  ]);
-
-  // Keep a live ref to apolloTime so playback throttling NEVER cancels its own timer every 16ms!
-  const apolloTimeRef = useRef(apolloTime);
-  apolloTimeRef.current = apolloTime;
-
-  useEffect(() => {
-    if (!isApollo) return;
-    if (!apolloPlaying) {
-      setApolloQueryTime(Number(apolloTimeRef.current.toFixed(9)));
-      return;
-    }
-    // Immediate sync on play start, then true periodic ~7Hz throttle (never reset by 60fps rAF ticks!)
-    setApolloQueryTime(Number(apolloTimeRef.current.toFixed(3)));
-    const interval = window.setInterval(() => {
-      setApolloQueryTime(Number(apolloTimeRef.current.toFixed(3)));
-    }, 140);
-    return () => window.clearInterval(interval);
-  }, [apolloPlaying, isApollo, selectedEntry.id]);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", resetWallClock);
+    };
+  }, [apolloDuration, apolloPlaying, apolloRate, apolloScene?.first_ego_s, cockpitScreen, isApollo, viewPhase]);
 
   // Sequential, deadlock-free live /frame fetcher so playing frames ALWAYS arrive on first pass!
   const [apolloFrameState, setApolloFrameState] = useState<{
@@ -1017,7 +997,7 @@ export default function ProductRoot() {
   } | null>(null);
   const activeApolloSceneRef = useRef("");
   activeApolloSceneRef.current = isApollo ? selectedEntry.id : "";
-  const frameInFlightRef = useRef(false);
+  const frameInFlightRef = useRef<AbortController | null>(null);
   const pendingFrameReqRef = useRef<{ sceneId: string; url: string } | null>(null);
 
   const pumpFrameFetch = useCallback(() => {
@@ -1028,15 +1008,16 @@ export default function ProductRoot() {
       return;
     }
     pendingFrameReqRef.current = null;
-    frameInFlightRef.current = true;
-    request<Frame>(next.url)
+    const controller = new AbortController();
+    frameInFlightRef.current = controller;
+    request<Frame>(next.url, { signal: controller.signal, cache: "no-store" })
       .then((frame) => {
-        if (next.sceneId === activeApolloSceneRef.current) {
+        if (!controller.signal.aborted && next.sceneId === activeApolloSceneRef.current) {
           setApolloFrameState({ sceneId: next.sceneId, frame, error: null });
         }
       })
       .catch((err) => {
-        if (next.sceneId === activeApolloSceneRef.current) {
+        if (!controller.signal.aborted && next.sceneId === activeApolloSceneRef.current) {
           setApolloFrameState((prev) => ({
             sceneId: next.sceneId,
             frame: prev?.sceneId === next.sceneId ? prev.frame : undefined,
@@ -1045,12 +1026,19 @@ export default function ProductRoot() {
         }
       })
       .finally(() => {
-        frameInFlightRef.current = false;
+        if (frameInFlightRef.current !== controller) return;
+        frameInFlightRef.current = null;
         if (pendingFrameReqRef.current) {
           pumpFrameFetch();
         }
       });
   }, []);
+
+  useEffect(() => () => {
+    frameInFlightRef.current?.abort();
+    frameInFlightRef.current = null;
+    pendingFrameReqRef.current = null;
+  }, [selectedEntry.id, isApollo, apolloPlaying]);
 
   useEffect(() => {
     if (!isApollo || apolloDuration <= 0) return;
@@ -1060,11 +1048,18 @@ export default function ProductRoot() {
       sceneId,
       url: `${scenePath(sceneId)}/frame?t_s=${clampedT}`,
     };
-    pumpFrameFetch();
-  }, [apolloDuration, apolloQueryTime, isApollo, pumpFrameFetch, selectedEntry.id]);
+    if (apolloPlaying) {
+      pumpFrameFetch();
+      return;
+    }
+    // Coalesce continuous pointer input. The exact final timestamp wins on release.
+    const timer = window.setTimeout(pumpFrameFetch, 32);
+    return () => window.clearTimeout(timer);
+  }, [apolloDuration, apolloQueryTime, apolloPlaying, isApollo, pumpFrameFetch, selectedEntry.id]);
 
   const apolloFrame =
-    apolloFrameState?.sceneId === selectedEntry.id ? apolloFrameState.frame : undefined;
+    apolloFrameState?.sceneId === selectedEntry.id && (apolloPlaying ||
+      Math.abs((apolloFrameState.frame?.t_s ?? -1) - apolloTime) < 1e-8) ? apolloFrameState.frame : undefined;
   const apolloFrameError =
     apolloFrameState?.sceneId === selectedEntry.id ? apolloFrameState.error ?? null : null;
   const apolloFrameLoading = isApollo && !apolloFrame;
@@ -1101,6 +1096,7 @@ export default function ProductRoot() {
   const seekApollo = useCallback(
     (timeS: number) => {
       const clamped = Math.max(0, Math.min(apolloDuration, timeS));
+      apolloTimeRef.current = clamped;
       setApolloPlaying(false);
       setApolloTime(clamped);
       setApolloQueryTime(clamped);
@@ -1121,8 +1117,7 @@ export default function ProductRoot() {
       apolloFrame.predictions[0]?.id ??
       null;
     const pred =
-      apolloFrame.predictions.find((p) => p.id === focusId) ??
-      apolloFrame.predictions[0];
+      focusId == null ? apolloFrame.predictions[0] : apolloFrame.predictions.find((p) => p.id === focusId);
     if (!pred) return;
     setSelectedTargetId(pred.id);
     setPinnedPrediction({
@@ -1189,7 +1184,7 @@ export default function ProductRoot() {
     const rep = apolloDiagJob.job?.report;
     if (
       apolloDiagJob.job?.stage === "complete" &&
-      rep?.id &&
+      rep?.id && rep.scene_id === selectedEntry.id &&
       seenApolloReportIdRef.current !== rep.id
     ) {
       seenApolloReportIdRef.current = rep.id;
@@ -1242,7 +1237,7 @@ export default function ProductRoot() {
         setSelectedTargetId(nextTarget ?? null);
       }
       setPinnedPrediction(null);
-      seekApollo(ev.t_s + 1e-6);
+      seekApollo(ev.record_ns ? ev.t_s : ev.t_s + 1e-6);
       setApolloSelectedEvTime(ev.t_s);
       if (ev.module === "Prediction") {
         setModuleTab("prediction");
@@ -1268,6 +1263,7 @@ export default function ProductRoot() {
       if (nextId === selectedSceneIdRef.current) return;
       if (roadDiagnosisRun.status === "running") roadDiagnosisRun.cancel();
       if (apolloDiagJob.active) void apolloDiagJob.cancel();
+      apolloDiagJob.reset();
       initializedApolloIdRef.current = "";
       selectedSceneIdRef.current = nextId;
       setSelectedTargetId(null);
@@ -1331,10 +1327,10 @@ export default function ProductRoot() {
             label: "车速",
             value: `${formatNum(currentRoadTelemetry?.speedKmh ?? NaN)} km/h`,
           },
-          { label: "刹车", value: formatNum(currentRoadTelemetry?.brake ?? NaN, 2) },
+          { label: "刹车", value: fmt(currentRoadTelemetry == null ? null : currentRoadTelemetry.brake * 100, 0, "%") },
           {
             label: "油门",
-            value: formatNum(currentRoadTelemetry?.throttle ?? NaN, 2),
+            value: fmt(currentRoadTelemetry == null ? null : currentRoadTelemetry.throttle * 100, 0, "%"),
           },
           {
             label: "转向",
@@ -1356,31 +1352,31 @@ export default function ProductRoot() {
       };
     }
 
-    const pose = interpolateMotionAt(apolloEnv, apolloTime);
-    const egoMotion = pose?.ego;
-    const ego = egoMotion ?? apolloFrame?.ego;
+    const ego = apolloFrame?.ego;
     const ch = apolloFrame?.chassis;
-    const throttleVal = ch?.throttle ?? egoMotion?.throttle ?? null;
-    const brakeVal = ch?.brake ?? egoMotion?.brake ?? null;
-    const steeringVal = ch?.steering ?? egoMotion?.steering ?? null;
-    const evCount = apolloAnalysis?.events.length ?? apolloScene?.events?.length ?? 0;
+    const throttleVal = ch?.throttle ?? null;
+    const brakeVal = ch?.brake ?? null;
+    const steeringVal = ch?.steering ?? null;
+    const events = apolloAnalysis?.events ?? apolloScene?.events ?? [];
+    const anomalies = events.filter(isAnomaly);
+    const current = anomalies.filter((e) => {
+      const msg = apolloFrame?.messages[e.module.toLowerCase()];
+      return msg && Math.abs(msg.t_s - e.t_s) <= 1e-8;
+    });
     const speedMps = ego?.speed_mps ?? ch?.speed_mps ?? null;
 
     return {
-      currentObjects:
-        pose?.obstacles.length ?? apolloFrame?.objects.length ?? 0,
-      highRiskObjects: evCount,
-      mediumRiskObjects: apolloScene?.targets?.length ?? 0,
-      frameRiskLabel: evCount > 0 ? `${evCount} 项异常` : "采样正常",
+      currentObjects: apolloFrame?.objects.length ?? 0,
+      highRiskObjects: current.length,
+      mediumRiskObjects: anomalies.length,
+      overviewLabels: ["本帧异常", "窗口异常"] as [string, string],
+      frameRiskLabel: !apolloFrame ? "等待采样" : current.length ? "有异常观测" : "暂无异常观测",
       errorMessage:
         apolloSceneInfo?.error ?? apolloFrameError ?? apolloAnalysisRes?.error ?? null,
       details: [
         {
           label: "自车速度",
-          value:
-            speedMps != null
-              ? `${speedMps.toFixed(2)} m/s (${(speedMps * 3.6).toFixed(1)} km/h)`
-              : "—",
+          value: formatSpeed(speedMps),
         },
         {
           label: "纵向加速度",
@@ -1413,7 +1409,6 @@ export default function ProductRoot() {
     apolloFrameError,
     apolloScene,
     apolloSceneInfo?.error,
-    apolloTime,
     currentRoadPerception,
     currentRoadTelemetry,
     isApollo,
@@ -1470,10 +1465,7 @@ export default function ProductRoot() {
             onOpenRawModal={(k) =>
               setRawModalState({ open: true, kind: k ?? "planning" })
             }
-            evidenceItems={(apolloAnalysis?.events ?? []).map((e, i) => ({
-              ...e,
-              id: `E${i}`,
-            }))}
+            evidenceItems={apolloAnalysis?.events}
           />
         </div>
       </div>
@@ -1498,11 +1490,7 @@ export default function ProductRoot() {
           setRawModalState({ open: true, kind: k ?? "planning" })
         }
         onSceneAssetsUpdated={() => {
-          setEnvCache((prev) => {
-            const next = { ...prev };
-            delete next[selectedEntry.id];
-            return next;
-          });
+          bumpAssetRevision((v) => v + 1);
           bumpCatalogRevision((v) => v + 1);
         }}
       />
@@ -1698,6 +1686,10 @@ export default function ProductRoot() {
     return 20;
   }, [roadTime, telemetry]);
 
+  const roadFrameIndex = telemetry.findIndex((row) => row.time >= roadTime - 1e-6);
+  const roadPrev = (roadFrameIndex < 0 ? telemetry.at(-1) : telemetry[roadFrameIndex - 1])?.time ?? null;
+  const roadNext = telemetry.find((row) => row.time > roadTime + 1e-6)?.time ?? null;
+
   const timelineNode = isApollo ? (
     <UnifiedTimeline
       currentTime={apolloTime}
@@ -1709,11 +1701,15 @@ export default function ProductRoot() {
       onModuleFilterChange={setEventFilter}
       windowBounds={windowBounds}
       onWindowChange={setWindowBounds}
+      adjacentFrames={apolloFrame?.adjacent_frames ?? { prev_s: null, next_s: null }}
       supportWindow
       onTogglePlay={() => {
         if (apolloTime >= apolloDuration - 0.05) {
-          setApolloTime(apolloScene?.first_ego_s ?? 0);
+          apolloTimeRef.current = apolloScene?.first_ego_s ?? 0;
+          setApolloTime(apolloTimeRef.current);
         }
+        setApolloTime(apolloTimeRef.current);
+        setApolloQueryTime(apolloTimeRef.current);
         setApolloPlaying((v) => !v);
       }}
       onSeek={seekApollo}
@@ -1729,6 +1725,7 @@ export default function ProductRoot() {
   ) : (
     <UnifiedTimeline
       currentTime={roadTime}
+      adjacentFrames={{ prev_s: roadPrev, next_s: roadNext }}
       duration={roadDuration}
       playing={roadPlaying}
       rate={roadRate}
@@ -1745,7 +1742,7 @@ export default function ProductRoot() {
         if (v.paused) void v.play().catch(() => undefined);
         else v.pause();
       }}
-      onSeek={(t) => seekRoad(t)}
+      onSeek={(t) => { videoRef.current?.pause(); seekRoad(t); }}
       onRateChange={(r) => {
         setRoadRate(r);
         if (videoRef.current) videoRef.current.playbackRate = r;
@@ -1934,7 +1931,7 @@ export default function ProductRoot() {
           selectedSceneKey={selectedEntry.id}
           sceneVideoSrc={selectedEntry.videoFile || "/sample.mp4"}
           sceneLoading={
-            isApollo ? !apolloEnv && !apolloFrame : roadSceneLoading
+            isApollo ? (!apolloEnv || !apolloFrame) && !apolloEnvRes?.error && !apolloFrameError : roadSceneLoading
           }
           objects={visibleCameraObjects}
           monitoring={monitoring}
@@ -2038,8 +2035,8 @@ export default function ProductRoot() {
                     : "未诊断"}
                 </small>
               </span>
-              {scene.sourceKind === "apollo" && envCache[scene.id] ? (
-                <ScenePreviewThumb env={envCache[scene.id]} />
+              {scene.sourceKind === "apollo" && scenePreviews[scene.id] ? (
+                <img className="scene-preview-thumb" src={scenePreviews[scene.id]} alt="" />
               ) : null}
             </span>
           )}
@@ -2087,6 +2084,8 @@ export default function ProductRoot() {
             isApollo && adaptedApolloReport ? (
               <ApolloReportSummaryStrip
                 report={adaptedApolloReport.raw}
+                firstPoseS={apolloScene?.record_sha256 && apolloScene.record_sha256 === adaptedApolloReport.raw.scene.record_sha256
+                  ? apolloScene.first_ego_s : undefined}
                 historical={adaptedApolloReport.historical}
                 onSeek={seekApollo}
                 onOpenLive={() => requestCockpitScreen("live")}
@@ -2104,7 +2103,9 @@ export default function ProductRoot() {
                     env={apolloEnv}
                     frame={apolloFrame}
                     currentTime={apolloTime}
-                    selectedTargetId={selectedTargetId}
+                    playing={apolloPlaying}
+                    playheadRef={apolloTimeRef}
+                    selectedTargetId={selectedTargetId ?? apolloAnalysis?.target_id ?? apolloScene?.targets?.[0] ?? null}
                     onSelectTarget={handleSelectApolloTarget}
                     pinnedPrediction={pinnedPrediction}
                     onTogglePinPrediction={handleTogglePinPrediction}

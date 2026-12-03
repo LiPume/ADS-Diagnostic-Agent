@@ -4,14 +4,62 @@ import { buildNonBridgingSegments } from "./Plots";
 import {
   evaluateForecastAtHorizon,
   interpolateMotionAt,
+  formatSpeed,
+  isAnomaly,
+  wrapAngleLerp,
+  stlVerdict,
+  stlReportStatus,
+  stlReportDetail,
+  type StlRuleResult,
   type ApolloEnvironment,
   type Forecast,
   type Report,
   type Sample,
 } from "./data";
-import { adaptApolloReportToV2 } from "./reportAdapter";
+import { adaptApolloReportToV2, humanizeReportText } from "./reportAdapter";
 
 describe("unified cockpit core math & adapters", () => {
+  it("formats user speed without modifying acceleration, zero or missing data", () => {
+    expect(formatSpeed(10.37)).toBe("37.3 km/h");
+    expect(formatSpeed(0)).toBe("0.0 km/h");
+    expect(formatSpeed(null)).toBe("—");
+    expect(humanizeReportText("车速 -2 m/s，加速度 -1.05 m/s²")).toBe("车速 -7.2 km/h，加速度 -1.05 m/s²");
+  });
+
+  it("reads historical STL status from applicability and observed violations", () => {
+    expect(stlVerdict({ applicable: false, violated: false })).toBe("NOT_APPLICABLE");
+    expect(stlVerdict({ applicable: true, violated: null })).toBe("UNKNOWN");
+    expect(stlVerdict({ applicable: true, violated: true })).toBe("FAIL");
+    expect(stlVerdict({ applicable: true, violated: false })).toBe("PASS");
+    expect(stlVerdict({ applicable: true, violated: false, verdict: "UNKNOWN" })).toBe("UNKNOWN");
+  });
+
+  it("retains whole-window UNKNOWN while reporting checked samples from archived reports", () => {
+    const rule: StlRuleResult = {
+      name: "NO_COLLISION", title: "", kind: "safety_rule", formula: "", status: "unknown",
+      verdict: "UNKNOWN", violated: null, applicable: true, robustness: null, first_violation_t_s: null,
+      coverage: { total_frames: 239, decidable_frames: 238, window_covered: false },
+      reason: "观测、消息新鲜度或时间窗口覆盖不足。",
+    };
+    expect(stlVerdict(rule)).toBe("UNKNOWN");
+    expect(stlReportStatus(rule)).toBe("PARTIAL");
+    expect(stlReportDetail(rule)).toBe("238/239 帧可判，已查部分无违规");
+    const complete = { ...rule, coverage: { total_frames: 182, decidable_frames: 182, window_covered: false } };
+    expect(stlReportStatus(complete)).toBe("SAMPLE_PASS");
+    expect(stlVerdict(complete)).toBe("UNKNOWN");
+    expect(stlReportDetail(complete)).toBe("—");
+    expect(stlReportStatus({ ...complete, verdict: "FAIL" })).toBe("FAIL");
+    expect(stlReportStatus({ ...rule, verdict: "FAIL" })).toBe("FAIL");
+    expect(stlReportStatus({ ...rule, coverage: { ...rule.coverage!, decidable_frames: 0 } })).toBe("UNKNOWN");
+    expect(stlReportStatus({ ...rule, coverage: undefined })).toBe("UNKNOWN");
+    expect(stlReportDetail({ ...rule, name: "RED_LIGHT_COMPLIANCE" })).toContain("238/239 段");
+  });
+
+  it("takes the shortest heading arc through both sides of ±π", () => {
+    expect(wrapAngleLerp(3.12, -3.12, 0.5)).toBeCloseTo(Math.PI);
+    expect(wrapAngleLerp(-3.12, 3.12, 0.5)).toBeCloseTo(-Math.PI);
+  });
+
   it("preserves right-handed ENU orientation in Three.js space", () => {
     const east = apolloToThree(10, 0, 0);
     const northLeft = apolloToThree(0, 5, 0);
@@ -168,5 +216,12 @@ describe("unified cockpit core math & adapters", () => {
     expect(adapted.v2.evidence.default_evidence_id).toBe("ev-0001");
     expect(adapted.evidenceByV2Id.get("ev-0001")?.target_id).toBe(428);
     expect(adapted.historical).toHaveLength(1);
+    const observation = { ...raw.evidence[0], id: "E0002", source: "tool_observation" };
+    expect(isAnomaly(observation)).toBe(false);
+    const withObservation = adaptApolloReportToV2({ ...raw, evidence: [observation, ...raw.evidence] });
+    expect(withObservation.v2.evidence.index).toHaveLength(2);
+    expect(withObservation.v2.evidence.timeline).toHaveLength(1);
+    expect(withObservation.v2.evidence.timeline[0].evidence_ids).toEqual(["ev-0002"]);
+    expect(withObservation.v2.analysis.causal_chains).toEqual([]);
   });
 });

@@ -101,7 +101,14 @@ def downstream_chain(db, start, pred_row):
     if pred_row is None or pred_row["header"] is None:
         return None
 
+    def unique_header(kind, row):
+        matches = db.execute("select id from messages where kind=? and header=? limit 2",
+                             (kind, row["header"])).fetchall()
+        return len(matches) == 1 and matches[0]["id"] == row["id"]
+
     def consumers_for(p_row):
+        if not unique_header("prediction", p_row):
+            return []
         plans = db.execute(
             "select * from messages where kind='planning' and receipt=? and ns>=? order by ns limit 6",
             (p_row["header"], p_row["ns"]),
@@ -114,7 +121,7 @@ def downstream_chain(db, start, pred_row):
                     "select * from messages where kind='control' and receipt=? and ns>=? order by ns limit 16",
                     (plan["header"], plan["ns"]),
                 ).fetchall()
-                if plan["header"] is not None
+                if plan["header"] is not None and unique_header("planning", plan)
                 else []
             )
             c_items = []
@@ -148,7 +155,8 @@ def downstream_chain(db, start, pred_row):
 
     direct = consumers_for(pred_row)
     nearest = None
-    if not direct:
+    ambiguous = not direct and not unique_header("prediction", pred_row)
+    if not direct and not ambiguous:
         nearby = db.execute(
             "select * from messages where kind='prediction' and ns between ? and ? and header is not null order by abs(ns - ?) limit 18",
             (pred_row["ns"] - NS // 4, pred_row["ns"] + NS // 4, pred_row["ns"]),
@@ -157,7 +165,7 @@ def downstream_chain(db, start, pred_row):
             if cand["id"] == pred_row["id"]:
                 continue
             cand_plans = consumers_for(cand)
-            if cand_plans:
+            if any(p["control_count"] for p in cand_plans):
                 nearest = {
                     "prediction_seq": cand["seq"],
                     "prediction_t_s": (cand["ns"] - start) / NS,
@@ -168,6 +176,7 @@ def downstream_chain(db, start, pred_row):
         "prediction_seq": pred_row["seq"],
         "prediction_t_s": (pred_row["ns"] - start) / NS,
         "directly_consumed": bool(direct),
+        "ambiguous": ambiguous,
         "planning_consumers": direct,
         "nearest_consumed": nearest,
     }
@@ -279,6 +288,14 @@ def replay(db, info, t_s, ego_geometry=None):
     start = int(info["start_ns"])
     ns = start + round(t_s*NS)
     frame = read_snapshot(db,start,ns)
+    # Step between real Record timestamps. Prefer localization where available.
+    kind = next((kind for kind in ("ego", "objects", "prediction", "planning", "control", "chassis")
+                 if info.get("topics", {}).get(TOPICS[kind])), "ego")
+    prev_ns = db.execute("select max(ns) from messages where kind=? and ns<?", (kind, ns)).fetchone()[0]
+    next_ns = db.execute("select min(ns) from messages where kind=? and ns>?", (kind, ns)).fetchone()[0]
+    frame["adjacent_frames"] = {"topic": TOPICS[kind],
+                                "prev_s": (prev_ns-start)/NS if prev_ns is not None else None,
+                                "next_s": (next_ns-start)/NS if next_ns is not None else None}
     rows = db.execute("select payload from messages where kind='ego' and ns between ? and ? order by ns",
                       (ns-8*NS, ns)).fetchall()
     path = [payload(r) for r in rows[::max(1, math.ceil(len(rows)/120))]]

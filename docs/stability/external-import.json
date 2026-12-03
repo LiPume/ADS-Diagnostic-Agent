@@ -1,0 +1,14 @@
+{
+  "id": "import-6b3d844ba71009cd94232fea0a452b74b11f52486e23490fe9f7971074314317",
+  "filename": "scene12_7.record",
+  "bytes": 287648685,
+  "mode": "offline",
+  "status": "CANDIDATES",
+  "evidence": 14,
+  "verdicts": {
+    "PASS": 2,
+    "FAIL": 1,
+    "UNKNOWN": 1,
+    "NOT_APPLICABLE": 4
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "scene": "scene02",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 60.001779817,
+    "target_id": null
+  },
+  "record_sha256": "80a87b8fce35b19b3dc2eb6624fb06299be4ba417f880f5afa060291a6559faa",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "80f61536de804234a13cb37f0606a60e",
+  "agent_status": "incomplete",
+  "root": null,
+  "candidates": [
+    {
+      "module": "Planning",
+      "evidence_ids": [
+        "E0002",
+        "E0003",
+        "E0004"
+      ],
+      "role": "PRIMARY_CANDIDATE",
+      "score": 82
+    }
+  ],
+  "agent_candidate": null,
+  "evidence_ids": [],
+  "reason": [
+    "模型输出未通过诊断结构校验：List should have at most 8 items after validation, not 13"
+  ],
+  "calls": [
+    [
+      "success",
+      3867,
+      118,
+      3985
+    ],
+    [
+      "success",
+      7613,
+      215,
+      7828
+    ],
+    [
+      "success",
+      10111,
+      1567,
+      11678
+    ]
+  ],
+  "tools": [
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    }
+  ]
+}

@@ -1,0 +1,675 @@
+{
+  "browser": "158.0.8127.91",
+  "origin": "http://127.0.0.1:58124",
+  "headless": true,
+  "viewport": [
+    1440,
+    900
+  ],
+  "scene": "scene03",
+  "rate": 2,
+  "units": "MiB; wall-clock requestAnimationFrame intervals in ms",
+  "errors": [],
+  "passes": [
+    {
+      "kind": "warmup",
+      "elapsedS": 13.15,
+      "endTimeS": 25.439900659,
+      "intervalMs": {
+        "samples": 742,
+        "min": 16.5,
+        "p50": 16.7,
+        "p95": 16.8,
+        "p99": 33.3,
+        "max": 33.4
+      },
+      "framesOver50ms": 0,
+      "framesOver100ms": 0,
+      "predictionPublicationAgeS": {
+        "samples": 512,
+        "min": -0.124,
+        "p50": 0.113,
+        "p95": 1.979,
+        "p99": 2.646,
+        "max": 2.812
+      },
+      "backwardClockSteps": 0,
+      "visibleIdFrames": 435,
+      "positionUpdates": 435,
+      "frameRequests": 86,
+      "memory": {
+        "afterForcedGC": true,
+        "jsHeapUsedMiB": 18.908,
+        "dom": {
+          "documents": 2,
+          "nodes": 1498,
+          "jsEventListeners": 886
+        },
+        "rssMiB": {
+          "browser": 198,
+          "renderer": 622.251,
+          "GPU": 180.563,
+          "network.mojom.NetworkService": 102.938,
+          "storage.mojom.StorageService": 38.719
+        },
+        "webgl": {
+          "contexts": 3,
+          "buffers": 193,
+          "textures": 25,
+          "programs": 11,
+          "vertexArrays": 75
+        }
+      }
+    },
+    {
+      "kind": "measured",
+      "elapsedS": 13.178,
+      "endTimeS": 25.439900659,
+      "intervalMs": {
+        "samples": 764,
+        "min": 16.5,
+        "p50": 16.7,
+        "p95": 16.8,
+        "p99": 16.8,
+        "max": 16.8
+      },
+      "framesOver50ms": 0,
+      "framesOver100ms": 0,
+      "predictionPublicationAgeS": {
+        "samples": 528,
+        "min": -0.134,
+        "p50": 0.109,
+        "p95": 1.979,
+        "p99": 2.646,
+        "max": 2.812
+      },
+      "backwardClockSteps": 0,
+      "visibleIdFrames": 453,
+      "positionUpdates": 453,
+      "frameRequests": 87,
+      "memory": {
+        "afterForcedGC": true,
+        "jsHeapUsedMiB": 19.077,
+        "dom": {
+          "documents": 2,
+          "nodes": 1498,
+          "jsEventListeners": 886
+        },
+        "rssMiB": {
+          "browser": 178.766,
+          "renderer": 444.656,
+          "GPU": 143.172,
+          "network.mojom.NetworkService": 74.016,
+          "storage.mojom.StorageService": 35.156
+        },
+        "webgl": {
+          "contexts": 3,
+          "buffers": 193,
+          "textures": 25,
+          "programs": 11,
+          "vertexArrays": 75
+        }
+      }
+    },
+    {
+      "kind": "measured",
+      "elapsedS": 13.145,
+      "endTimeS": 25.439900659,
+      "intervalMs": {
+        "samples": 728,
+        "min": 16.5,
+        "p50": 16.7,
+        "p95": 16.8,
+        "p99": 33.4,
+        "max": 33.5
+      },
+      "framesOver50ms": 0,
+      "framesOver100ms": 0,
+      "predictionPublicationAgeS": {
+        "samples": 495,
+        "min": -0.131,
+        "p50": 0.113,
+        "p95": 2.079,
+        "p99": 2.746,
+        "max": 2.912
+      },
+      "backwardClockSteps": 0,
+      "visibleIdFrames": 418,
+      "positionUpdates": 418,
+      "frameRequests": 87,
+      "memory": {
+        "afterForcedGC": true,
+        "jsHeapUsedMiB": 19.106,
+        "dom": {
+          "documents": 2,
+          "nodes": 1498,
+          "jsEventListeners": 886
+        },
+        "rssMiB": {
+          "browser": 179.297,
+          "renderer": 476.922,
+          "GPU": 145.313,
+          "network.mojom.NetworkService": 78.078,
+          "storage.mojom.StorageService": 35.156
+        },
+        "webgl": {
+          "contexts": 3,
+          "buffers": 193,
+          "textures": 25,
+          "programs": 11,
+          "vertexArrays": 75
+        }
+      }
+    },
+    {
+      "kind": "measured",
+      "elapsedS": 13.146,
+      "endTimeS": 25.439900659,
+      "intervalMs": {
+        "samples": 763,
+        "min": 16.5,
+        "p50": 16.7,
+        "p95": 16.7,
+        "p99": 16.8,
+        "max": 16.8
+      },
+      "framesOver50ms": 0,
+      "framesOver100ms": 0,
+      "predictionPublicationAgeS": {
+        "samples": 530,
+        "min": -0.133,
+        "p50": 0.111,
+        "p95": 1.981,
+        "p99": 2.647,
+        "max": 2.814
+      },
+      "backwardClockSteps": 0,
+      "visibleIdFrames": 452,
+      "positionUpdates": 452,
+      "frameRequests": 88,
+      "memory": {
+        "afterForcedGC": true,
+        "jsHeapUsedMiB": 20.157,
+        "dom": {
+          "documents": 2,
+          "nodes": 1498,
+          "jsEventListeners": 886
+        },
+        "rssMiB": {
+          "browser": 179.406,
+          "renderer": 507.36,
+          "GPU": 146,
+          "network.mojom.NetworkService": 82.172,
+          "storage.mojom.StorageService": 35.156
+        },
+        "webgl": {
+          "contexts": 3,
+          "buffers": 193,
+          "textures": 25,
+          "programs": 11,
+          "vertexArrays": 75
+        }
+      }
+    },
+    {
+      "kind": "measured",
+      "elapsedS": 13.151,
+      "endTimeS": 25.439900659,
+      "intervalMs": {
+        "samples": 765,
+        "min": 16.5,
+        "p50": 16.7,
+        "p95": 16.8,
+        "p99": 16.8,
+        "max": 16.8
+      },
+      "framesOver50ms": 0,
+      "framesOver100ms": 0,
+      "predictionPublicationAgeS": {
+        "samples": 530,
+        "min": -0.131,
+        "p50": 0.112,
+        "p95": 1.982,
+        "p99": 2.649,
+        "max": 2.815
+      },
+      "backwardClockSteps": 0,
+      "visibleIdFrames": 452,
+      "positionUpdates": 452,
+      "frameRequests": 88,
+      "memory": {
+        "afterForcedGC": true,
+        "jsHeapUsedMiB": 20.211,
+        "dom": {
+          "documents": 2,
+          "nodes": 1498,
+          "jsEventListeners": 886
+        },
+        "rssMiB": {
+          "browser": 181.328,
+          "renderer": 543.001,
+          "GPU": 146.469,
+          "network.mojom.NetworkService": 87,
+          "storage.mojom.StorageService": 35.906
+        },
+        "webgl": {
+          "contexts": 3,
+          "buffers": 193,
+          "textures": 25,
+          "programs": 11,
+          "vertexArrays": 75
+        }
+      }
+    },
+    {
+      "kind": "measured",
+      "elapsedS": 13.151,
+      "endTimeS": 25.439900659,
+      "intervalMs": {
+        "samples": 763,
+        "min": 16.5,
+        "p50": 16.7,
+        "p95": 16.7,
+        "p99": 16.8,
+        "max": 16.8
+      },
+      "framesOver50ms": 0,
+      "framesOver100ms": 0,
+      "predictionPublicationAgeS": {
+        "samples": 530,
+        "min": -0.134,
+        "p50": 0.109,
+        "p95": 1.979,
+        "p99": 2.646,
+        "max": 2.812
+      },
+      "backwardClockSteps": 0,
+      "visibleIdFrames": 453,
+      "positionUpdates": 453,
+      "frameRequests": 87,
+      "memory": {
+        "afterForcedGC": true,
+        "jsHeapUsedMiB": 19.975,
+        "dom": {
+          "documents": 2,
+          "nodes": 1498,
+          "jsEventListeners": 886
+        },
+        "rssMiB": {
+          "browser": 181.703,
+          "renderer": 571.907,
+          "GPU": 146.594,
+          "network.mojom.NetworkService": 90.797,
+          "storage.mojom.StorageService": 35.906
+        },
+        "webgl": {
+          "contexts": 3,
+          "buffers": 193,
+          "textures": 25,
+          "programs": 11,
+          "vertexArrays": 75
+        }
+      }
+    },
+    {
+      "kind": "measured",
+      "elapsedS": 13.146,
+      "endTimeS": 25.439900659,
+      "intervalMs": {
+        "samples": 763,
+        "min": 16.5,
+        "p50": 16.7,
+        "p95": 16.7,
+        "p99": 16.8,
+        "max": 16.8
+      },
+      "framesOver50ms": 0,
+      "framesOver100ms": 0,
+      "predictionPublicationAgeS": {
+        "samples": 530,
+        "min": -0.134,
+        "p50": 0.109,
+        "p95": 1.979,
+        "p99": 2.646,
+        "max": 2.812
+      },
+      "backwardClockSteps": 0,
+      "visibleIdFrames": 453,
+      "positionUpdates": 453,
+      "frameRequests": 87,
+      "memory": {
+        "afterForcedGC": true,
+        "jsHeapUsedMiB": 19.273,
+        "dom": {
+          "documents": 2,
+          "nodes": 1498,
+          "jsEventListeners": 886
+        },
+        "rssMiB": {
+          "browser": 181.719,
+          "renderer": 603.423,
+          "GPU": 146.703,
+          "network.mojom.NetworkService": 94.516,
+          "storage.mojom.StorageService": 35.906
+        },
+        "webgl": {
+          "contexts": 3,
+          "buffers": 193,
+          "textures": 25,
+          "programs": 11,
+          "vertexArrays": 75
+        }
+      }
+    },
+    {
+      "kind": "measured",
+      "elapsedS": 13.142,
+      "endTimeS": 25.439900659,
+      "intervalMs": {
+        "samples": 763,
+        "min": 16.5,
+        "p50": 16.7,
+        "p95": 16.8,
+        "p99": 16.8,
+        "max": 16.8
+      },
+      "framesOver50ms": 0,
+      "framesOver100ms": 0,
+      "predictionPublicationAgeS": {
+        "samples": 530,
+        "min": -0.134,
+        "p50": 0.11,
+        "p95": 1.979,
+        "p99": 2.646,
+        "max": 2.812
+      },
+      "backwardClockSteps": 0,
+      "visibleIdFrames": 453,
+      "positionUpdates": 453,
+      "frameRequests": 87,
+      "memory": {
+        "afterForcedGC": true,
+        "jsHeapUsedMiB": 19.287,
+        "dom": {
+          "documents": 2,
+          "nodes": 1498,
+          "jsEventListeners": 886
+        },
+        "rssMiB": {
+          "browser": 181.781,
+          "renderer": 634.923,
+          "GPU": 146.766,
+          "network.mojom.NetworkService": 98.391,
+          "storage.mojom.StorageService": 35.906
+        },
+        "webgl": {
+          "contexts": 3,
+          "buffers": 193,
+          "textures": 25,
+          "programs": 11,
+          "vertexArrays": 75
+        }
+      }
+    }
+  ],
+  "startedAt": "2026-12-03T02:10:52.052Z",
+  "gpuRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Version 26.5.1 (Build 25F80))",
+  "transitions": {
+    "pausedActorPoseErrorsM": [
+      {
+        "id": 426,
+        "errorM": 0
+      },
+      {
+        "id": 427,
+        "errorM": 0
+      },
+      {
+        "id": 428,
+        "errorM": 0
+      }
+    ],
+    "sceneSelections": [
+      "01",
+      "02",
+      "08",
+      "01",
+      "03"
+    ],
+    "selectedScene": "scene03",
+    "sameCanvas": true,
+    "modules": [
+      "控制",
+      "预测",
+      "规划",
+      "控制",
+      "预测"
+    ],
+    "finalTab": "预测",
+    "drag": {
+      "pointerMoves": 90,
+      "frameRequests": 1,
+      "releaseTimeS": 18.5328102144571,
+      "confirmedResponseTimeS": 18.532810214,
+      "domPredictionS": 18.53,
+      "responsePredictionS": 18.526231961,
+      "paused": true,
+      "durationS": 25.439900659
+    }
+  },
+  "durationS": 25.439900659,
+  "video": {
+    "scene": "scene03",
+    "rate": 2,
+    "recordedLogIntervalS": [
+      0,
+      25.439900659
+    ],
+    "capturedFrames": 155,
+    "recordingWallS": 12.833,
+    "file": "scene03-replay.mp4"
+  },
+  "completedAt": "2026-12-03T02:13:00.719Z",
+  "motionSync": {
+    "targetId": 428,
+    "startS": 14,
+    "endS": 18.2498000000001,
+    "rate": 1,
+    "samples": 259,
+    "recoveredPoseTimeMinusDisplayedSliderMs": {
+      "min": 0,
+      "p50": 33.3,
+      "p95": 66.7,
+      "max": 66.8
+    },
+    "maxCrossTrackM": 2.220446049250313e-16,
+    "method": "Nearest point on same-ID recorded motion segments within 0.35 s of displayed clock; speed above 1 m/s; segment gap at most 0.5 s."
+  },
+  "nativeRssControls": {
+    "normal": {
+      "protocol": "Direct CDP without Network.enable",
+      "rate": 2,
+      "startedAt": "2026-12-03T02:14:55.189Z",
+      "runs": [
+        {
+          "elapsedS": 13.128,
+          "memory": {
+            "afterForcedGC": true,
+            "jsHeapUsedMiB": 15.946,
+            "dom": {
+              "documents": 2,
+              "nodes": 1438,
+              "jsEventListeners": 710
+            },
+            "rssMiB": {
+              "browser": 202.922,
+              "renderer": 691.704,
+              "GPU": 137.125,
+              "network.mojom.NetworkService": 62.156,
+              "storage.mojom.StorageService": 34.656
+            },
+            "webgl": {}
+          }
+        },
+        {
+          "elapsedS": 13.095,
+          "memory": {
+            "afterForcedGC": true,
+            "jsHeapUsedMiB": 16.151,
+            "dom": {
+              "documents": 2,
+              "nodes": 1438,
+              "jsEventListeners": 710
+            },
+            "rssMiB": {
+              "browser": 201.328,
+              "renderer": 717.562,
+              "GPU": 138.203,
+              "network.mojom.NetworkService": 60.266,
+              "storage.mojom.StorageService": 34.656
+            },
+            "webgl": {}
+          }
+        },
+        {
+          "elapsedS": 13.096,
+          "memory": {
+            "afterForcedGC": true,
+            "jsHeapUsedMiB": 16.777,
+            "dom": {
+              "documents": 2,
+              "nodes": 1438,
+              "jsEventListeners": 710
+            },
+            "rssMiB": {
+              "browser": 202.563,
+              "renderer": 548.328,
+              "GPU": 137.766,
+              "network.mojom.NetworkService": 60.516,
+              "storage.mojom.StorageService": 34.656
+            },
+            "webgl": {}
+          }
+        },
+        {
+          "elapsedS": 13.108,
+          "memory": {
+            "afterForcedGC": true,
+            "jsHeapUsedMiB": 16.543,
+            "dom": {
+              "documents": 2,
+              "nodes": 1438,
+              "jsEventListeners": 710
+            },
+            "rssMiB": {
+              "browser": 199.406,
+              "renderer": 476.39,
+              "GPU": 137.344,
+              "network.mojom.NetworkService": 60.484,
+              "storage.mojom.StorageService": 34.656
+            },
+            "webgl": {}
+          }
+        },
+        {
+          "elapsedS": 13.166,
+          "memory": {
+            "afterForcedGC": true,
+            "jsHeapUsedMiB": 16.588,
+            "dom": {
+              "documents": 2,
+              "nodes": 1438,
+              "jsEventListeners": 710
+            },
+            "rssMiB": {
+              "browser": 199.813,
+              "renderer": 455.765,
+              "GPU": 137.438,
+              "network.mojom.NetworkService": 61.125,
+              "storage.mojom.StorageService": 35.188
+            },
+            "webgl": {}
+          }
+        },
+        {
+          "elapsedS": 13.128,
+          "memory": {
+            "afterForcedGC": true,
+            "jsHeapUsedMiB": 16.619,
+            "dom": {
+              "documents": 2,
+              "nodes": 1438,
+              "jsEventListeners": 710
+            },
+            "rssMiB": {
+              "browser": 199.734,
+              "renderer": 468.031,
+              "GPU": 137.484,
+              "network.mojom.NetworkService": 61.172,
+              "storage.mojom.StorageService": 35.188
+            },
+            "webgl": {}
+          }
+        },
+        {
+          "elapsedS": 13.11,
+          "memory": {
+            "afterForcedGC": true,
+            "jsHeapUsedMiB": 16.626,
+            "dom": {
+              "documents": 2,
+              "nodes": 1438,
+              "jsEventListeners": 710
+            },
+            "rssMiB": {
+              "browser": 178.484,
+              "renderer": 399.797,
+              "GPU": 123.969,
+              "network.mojom.NetworkService": 57.5,
+              "storage.mojom.StorageService": 33.203
+            },
+            "webgl": {}
+          }
+        },
+        {
+          "elapsedS": 13.132,
+          "memory": {
+            "afterForcedGC": true,
+            "jsHeapUsedMiB": 16.643,
+            "dom": {
+              "documents": 2,
+              "nodes": 1438,
+              "jsEventListeners": 710
+            },
+            "rssMiB": {
+              "browser": 178.5,
+              "renderer": 425.281,
+              "GPU": 124.438,
+              "network.mojom.NetworkService": 57.703,
+              "storage.mojom.StorageService": 33.156
+            },
+            "webgl": {}
+          }
+        }
+      ],
+      "afterLocalCriticalPressure": {
+        "afterForcedGC": true,
+        "jsHeapUsedMiB": 16.645,
+        "dom": {
+          "documents": 2,
+          "nodes": 1438,
+          "jsEventListeners": 710
+        },
+        "rssMiB": {
+          "browser": 179.625,
+          "renderer": 426.687,
+          "GPU": 121.906,
+          "network.mojom.NetworkService": 58.047,
+          "storage.mojom.StorageService": 33.156
+        },
+        "webgl": {}
+      },
+      "completedAt": "2026-12-03T02:16:45.507Z"
+    }
+  }
+}

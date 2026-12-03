@@ -1,0 +1,14 @@
+{
+  "id": "import-cef4f6e26db567bbea5d280b174b20566ef51917b8a8eba31a05fabded95523e",
+  "filename": "missing-fields.record",
+  "bytes": 11270,
+  "mode": "offline",
+  "status": "INSUFFICIENT_EVIDENCE",
+  "evidence": 0,
+  "verdicts": {
+    "PASS": 0,
+    "FAIL": 0,
+    "UNKNOWN": 1,
+    "NOT_APPLICABLE": 7
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "scene": "scene07",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 32.593945884,
+    "target_id": null
+  },
+  "record_sha256": "adbd86ca87fe57d7cbdad8a54015d6686c0cf36c2ec52cd554968c2ea9a530c1",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "32c54d5323554d15ac77ba8510592735",
+  "agent_status": "incomplete",
+  "root": null,
+  "candidates": [
+    {
+      "module": "Prediction",
+      "evidence_ids": [
+        "E0002",
+        "E0010",
+        "E0013",
+        "E0014",
+        "E0015"
+      ],
+      "role": "PRIMARY_CANDIDATE",
+      "score": 88
+    },
+    {
+      "module": "Planning",
+      "evidence_ids": [
+        "E0011"
+      ],
+      "role": "SECONDARY_OR_PROPAGATED",
+      "score": 78
+    }
+  ],
+  "agent_candidate": null,
+  "evidence_ids": [],
+  "reason": [
+    "模型输出未通过诊断结构校验：List should have at most 8 items after validation, not 10"
+  ],
+  "calls": [
+    [
+      "success",
+      5302,
+      240,
+      5542
+    ],
+    [
+      "success",
+      11193,
+      307,
+      11500
+    ],
+    [
+      "success",
+      14908,
+      2010,
+      16918
+    ]
+  ],
+  "tools": [
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "run_diagnostic_skill",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "status": "connected",
+  "model": "deepseek-chat",
+  "latency_ms": 1758,
+  "prompt_tokens": 262,
+  "completion_tokens": 20,
+  "total_tokens": 282,
+  "message": "工具调用核验成功（1758 ms）"
+}

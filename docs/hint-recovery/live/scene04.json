@@ -1,0 +1,94 @@
+{
+  "scene": "scene04",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 16.914379543,
+    "target_id": null
+  },
+  "record_sha256": "7ec3e002d477d586596b2f411bcfd11bf667a2b6a3cf9e944778d2f07051c73a",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "a3ceb564a7a6452a9703a750b47ba4fb",
+  "agent_status": "pending_verification",
+  "root": null,
+  "candidates": [
+    {
+      "module": "Prediction",
+      "evidence_ids": [
+        "E0002",
+        "E0003",
+        "E0004"
+      ],
+      "role": "PRIMARY_CANDIDATE",
+      "score": 88
+    }
+  ],
+  "agent_candidate": {
+    "module": "Prediction",
+    "evidence_ids": [
+      "E0002",
+      "E0003",
+      "E0004",
+      "E0007",
+      "E0017",
+      "E0019"
+    ],
+    "status": "hypothesis"
+  },
+  "evidence_ids": [],
+  "reason": [
+    "因果环节缺少对应模块或已核实传递的证据。"
+  ],
+  "calls": [
+    [
+      "success",
+      3974,
+      168,
+      4142
+    ],
+    [
+      "success",
+      8891,
+      243,
+      9134
+    ],
+    [
+      "success",
+      10553,
+      1768,
+      12321
+    ],
+    [
+      "success",
+      12439,
+      1707,
+      14146
+    ]
+  ],
+  "tools": [
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "run_diagnostic_skill",
+      "status": "completed"
+    }
+  ]
+}

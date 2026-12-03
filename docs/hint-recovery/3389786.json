@@ -1,0 +1,332 @@
+[
+  {
+    "scene": "scene01",
+    "record_sha256": "b2d974190f8d1645d33218a2f6f78d890837a5ef8bfb0f9aa1936b55b7ad59f1",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 46.218073968,
+      "target_id": null
+    },
+    "stimulus": "archived calls and final fields",
+    "fresh_paid_tokens": 0,
+    "archived_usage": {
+      "calls": 3,
+      "prompt_tokens": 19972,
+      "completion_tokens": 1690,
+      "total_tokens": 21662,
+      "total_latency_ms": 9995
+    },
+    "report": true,
+    "candidates": [
+      "Prediction",
+      "Planning",
+      "Control"
+    ],
+    "root": "Prediction",
+    "agent_status": "completed",
+    "reason": [
+      "预测模块内部为何产生 82.62 米偏差，仅凭报文无法确定是速度估计错误、轨迹截断还是模型外推失效，需进一步查看预测内部中间量。",
+      "43.20 秒规划撤销停车决策的直接触发条件未在报文中显式记录，归因为「被污染预测带偏」属于基于时序与匹配关系的推断。",
+      "3.50 秒的横向控制误差 117.57 米与本次碰撞事件时间不重合，未纳入根因链，其成因仍待单独核实。"
+    ],
+    "evidence": 10,
+    "analysis_completed": true,
+    "log_tool_calls": 5
+  },
+  {
+    "scene": "scene02",
+    "record_sha256": "80a87b8fce35b19b3dc2eb6624fb06299be4ba417f880f5afa060291a6559faa",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 60.001779817,
+      "target_id": null
+    },
+    "stimulus": "archived calls and final fields",
+    "fresh_paid_tokens": 0,
+    "archived_usage": {
+      "calls": 2,
+      "prompt_tokens": 10538,
+      "completion_tokens": 1563,
+      "total_tokens": 12101,
+      "total_latency_ms": 9280
+    },
+    "report": true,
+    "candidates": [
+      "Planning"
+    ],
+    "root": "Planning",
+    "agent_status": "completed",
+    "reason": [
+      "本次核验聚焦 6.5 秒至 9.0 秒窗口，未对整段 60 秒日志中规划异常的全部出现次数做统计。",
+      "规划异常的具体内部原因（如地图数据、路由配置或算法收敛问题）无法从现有报文内容进一步区分，需结合规划模块内部日志定位。",
+      "目标 122 距离自车约 150 米，本次停滞与其无直接冲突关系，但未排除其他未采样障碍物的影响。"
+    ],
+    "evidence": 4,
+    "analysis_completed": true,
+    "log_tool_calls": 4
+  },
+  {
+    "scene": "scene03",
+    "record_sha256": "3beb4ab990c6deaf53facc3c1b25df9a6a26bc775ba4ca3fe227dd15acb4897e",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 25.439900659,
+      "target_id": 428
+    },
+    "stimulus": "archived calls and final fields",
+    "fresh_paid_tokens": 0,
+    "archived_usage": {
+      "calls": 3,
+      "prompt_tokens": 16607,
+      "completion_tokens": 1654,
+      "total_tokens": 18261,
+      "total_latency_ms": 11682
+    },
+    "report": true,
+    "candidates": [
+      "Prediction",
+      "Control"
+    ],
+    "root": "Prediction",
+    "agent_status": "completed",
+    "reason": [
+      "t=15.4658s 的 prediction seq 10104 未被 规划模块 直接消费（最近消费为 10106），预测异常与规划决策的时序对应存在轻微错位",
+      "t=7.7285s 窗口 规划模块 报文缺失（plan_seq=null）且 planning→control 回执 未匹配到上游指令，无法唯一确认该时刻控制参考来源",
+      "prediction-timeliness 因无 安全规约 违反锚点未执行，预警提前量维度未评估",
+      "未获取 感知模块 原始障碍物序列，无法完全排除感知中心跳变对预测误差的贡献"
+    ],
+    "evidence": 4,
+    "analysis_completed": true,
+    "log_tool_calls": 5
+  },
+  {
+    "scene": "scene04",
+    "record_sha256": "7ec3e002d477d586596b2f411bcfd11bf667a2b6a3cf9e944778d2f07051c73a",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 16.914379543,
+      "target_id": null
+    },
+    "stimulus": "protocol fixture",
+    "fresh_paid_tokens": 0,
+    "archived_usage": null,
+    "report": true,
+    "candidates": [
+      "Control",
+      "Prediction"
+    ],
+    "root": "Control",
+    "agent_status": "completed",
+    "reason": [],
+    "evidence": 4,
+    "analysis_completed": true,
+    "log_tool_calls": 1
+  },
+  {
+    "scene": "scene05",
+    "record_sha256": "edfcc293aceb3e98e93bf5e452a2c0dae4034a79014d9f4b9ff8284e7d1ecf91",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 35.057097254,
+      "target_id": null
+    },
+    "stimulus": "protocol fixture",
+    "fresh_paid_tokens": 0,
+    "archived_usage": null,
+    "report": true,
+    "candidates": [
+      "Control",
+      "Prediction"
+    ],
+    "root": "Control",
+    "agent_status": "completed",
+    "reason": [],
+    "evidence": 7,
+    "analysis_completed": true,
+    "log_tool_calls": 1
+  },
+  {
+    "scene": "scene06",
+    "record_sha256": "2ed62bd0e5c0b7207b4e88058be93ab88e1ec28f56a9a9cf3692e69b1766bf72",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 26.51289746,
+      "target_id": null
+    },
+    "stimulus": "protocol fixture",
+    "fresh_paid_tokens": 0,
+    "archived_usage": null,
+    "report": true,
+    "candidates": [
+      "Control"
+    ],
+    "root": "Control",
+    "agent_status": "completed",
+    "reason": [],
+    "evidence": 7,
+    "analysis_completed": true,
+    "log_tool_calls": 1
+  },
+  {
+    "scene": "scene07",
+    "record_sha256": "adbd86ca87fe57d7cbdad8a54015d6686c0cf36c2ec52cd554968c2ea9a530c1",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 32.593945884,
+      "target_id": null
+    },
+    "stimulus": "protocol fixture",
+    "fresh_paid_tokens": 0,
+    "archived_usage": null,
+    "report": true,
+    "candidates": [
+      "Control",
+      "Prediction",
+      "Planning"
+    ],
+    "root": "Control",
+    "agent_status": "completed",
+    "reason": [],
+    "evidence": 16,
+    "analysis_completed": true,
+    "log_tool_calls": 1
+  },
+  {
+    "scene": "scene08",
+    "record_sha256": "81d264aa9489494a0dc9ef9eee7c573ecefa59a758999293b20774febe933889",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 45.704401774,
+      "target_id": null
+    },
+    "stimulus": "protocol fixture",
+    "fresh_paid_tokens": 0,
+    "archived_usage": null,
+    "report": true,
+    "candidates": [
+      "Planning"
+    ],
+    "root": "Planning",
+    "agent_status": "completed",
+    "reason": [],
+    "evidence": 3,
+    "analysis_completed": true,
+    "log_tool_calls": 1
+  },
+  {
+    "scene": "scene09",
+    "record_sha256": "7711bcbf7f962936853c51d1865e6c9c642ac329f057c8fadf9c2dcbfa184591",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 41.171936431,
+      "target_id": null
+    },
+    "stimulus": "protocol fixture",
+    "fresh_paid_tokens": 0,
+    "archived_usage": null,
+    "report": true,
+    "candidates": [
+      "Control"
+    ],
+    "root": "Control",
+    "agent_status": "completed",
+    "reason": [],
+    "evidence": 3,
+    "analysis_completed": true,
+    "log_tool_calls": 1
+  },
+  {
+    "scene": "scene10",
+    "record_sha256": "0d4a538c796aeadbbc6d4beeca744ea59fb49da881deca8c0963d4906b3e596e",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 33.680368631,
+      "target_id": null
+    },
+    "stimulus": "protocol fixture",
+    "fresh_paid_tokens": 0,
+    "archived_usage": null,
+    "report": true,
+    "candidates": [
+      "Control",
+      "Prediction",
+      "Planning"
+    ],
+    "root": "Control",
+    "agent_status": "completed",
+    "reason": [],
+    "evidence": 27,
+    "analysis_completed": true,
+    "log_tool_calls": 1
+  },
+  {
+    "scene": "scene11",
+    "record_sha256": "b81e83298232be08180a70338d70d977faeb51fbe2031c9e8d0d1c3984f8449e",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 47.377105753,
+      "target_id": null
+    },
+    "stimulus": "protocol fixture",
+    "fresh_paid_tokens": 0,
+    "archived_usage": null,
+    "report": true,
+    "candidates": [
+      "Control",
+      "Prediction"
+    ],
+    "root": "Control",
+    "agent_status": "completed",
+    "reason": [],
+    "evidence": 6,
+    "analysis_completed": true,
+    "log_tool_calls": 1
+  },
+  {
+    "scene": "scene12",
+    "record_sha256": "a0c07fefdd4e9a044dcf4fde01aec3d8c7abfe2e18912b3099b3c7d01c3bdcb0",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 60.000547107,
+      "target_id": null
+    },
+    "stimulus": "protocol fixture",
+    "fresh_paid_tokens": 0,
+    "archived_usage": null,
+    "report": true,
+    "candidates": [
+      "Control",
+      "Prediction",
+      "Planning"
+    ],
+    "root": "Control",
+    "agent_status": "completed",
+    "reason": [],
+    "evidence": 42,
+    "analysis_completed": true,
+    "log_tool_calls": 1
+  },
+  {
+    "scene": "import-6b3d844ba71009cd94232fea0a452b74b11f52486e23490fe9f7971074314317",
+    "record_sha256": "6b3d844ba71009cd94232fea0a452b74b11f52486e23490fe9f7971074314317",
+    "window": {
+      "start_s": 0.0,
+      "end_s": 17.273357932,
+      "target_id": null
+    },
+    "stimulus": "protocol fixture",
+    "fresh_paid_tokens": 0,
+    "archived_usage": null,
+    "report": true,
+    "candidates": [
+      "Prediction",
+      "Planning"
+    ],
+    "root": "Prediction",
+    "agent_status": "completed",
+    "reason": [],
+    "evidence": 11,
+    "analysis_completed": true,
+    "log_tool_calls": 1
+  }
+]

@@ -1,0 +1,28 @@
+{
+  "browser": "158.0.8127.91",
+  "profiles": 2,
+  "active": "tool-capable",
+  "protocol": "localhost OpenAI-compatible fixture",
+  "calls": [
+    {
+      "model": "tool-capable",
+      "purpose": "connection_test"
+    },
+    {
+      "model": "tool-capable",
+      "purpose": "function_calling_test"
+    },
+    {
+      "model": "text-only",
+      "purpose": "connection_test"
+    },
+    {
+      "model": "text-only",
+      "purpose": "function_calling_test"
+    }
+  ],
+  "successes": 3,
+  "failures": 1,
+  "missingUsageShown": true,
+  "pageErrors": 0
+}

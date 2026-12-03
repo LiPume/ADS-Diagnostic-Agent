@@ -8,7 +8,7 @@ import type {
   ReportV2,
   RiskEpisode,
 } from "../features/diagnosis/contracts";
-import { fmt, type Evidence, type HistoricalHintRun, type Report } from "./data";
+import { fmt, formatSpeed, isAnomaly, type Evidence, type HistoricalHintRun, type Report } from "./data";
 
 export type AdaptedApolloReport = {
   raw: Report;
@@ -46,7 +46,7 @@ const JARGON_MAP: [RegExp, string][] = [
   [/\bNO_STOP_IN_JUNCTION\b/g, "路口禁止停滞"],
   [/\bRED_LIGHT_COMPLIANCE\b/g, "红灯合规停车"],
   [/\bSTOP_LINE_COMPLIANCE\b/g, "停止线合规让行"],
-  [/is_static\s*=\s*(?:true|True)/g, "误判为静止目标"],
+  [/is_static\s*=\s*(?:true|True)/g, "标记为静止目标"],
   [/is_static\s*=\s*(?:false|False)/g, "判定为运动目标"],
   [/priority\s*=\s*IGNORE/g, "优先级被标为忽略"],
   [/exact_ref_point_matched\s*=\s*(?:false|False)/g, "参考轨迹点未精确对齐"],
@@ -72,7 +72,10 @@ const JARGON_MAP: [RegExp, string][] = [
 ];
 
 export function humanizeReportText(text: string): string {
-  let out = (text || "").trim();
+  let out = (text || "").trim().replace(
+    /([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(?:m\/s|米\/秒)(?![²³^/\d])/g,
+    (_, value: string) => formatSpeed(Number(value)),
+  );
   if (!out) return out;
   for (const [pat, repl] of JARGON_MAP) {
     out = out.replace(pat, repl);
@@ -123,8 +126,8 @@ export function adaptApolloReportToV2(
     };
   });
 
-  const timeline: RiskEpisode[] = report.evidence.map((item, idx) => {
-    const v2Id = `ev-${String(idx + 1).padStart(4, "0")}`;
+  const timeline: RiskEpisode[] = report.evidence.filter(isAnomaly).map((item, idx) => {
+    const v2Id = v2IdByRawId.get(item.id)!;
     const isHigh =
       item.source === "prediction_error" ||
       item.source === "prediction_output_integrity" ||
@@ -198,6 +201,7 @@ export function adaptApolloReportToV2(
       const mapped = step.evidence_ids
         .map((id) => v2IdByRawId.get(id))
         .filter((id): id is string => Boolean(id));
+      if (mapped.length !== step.evidence_ids.length || !mapped.length || report.agent_diagnosis?.confidence == null) return;
       causalChains.push({
         id: `causal-${String(idx + 1).padStart(4, "0")}`,
         observation: `${moduleZh(step.module)}：${humanizeReportText(step.observation)}`,
@@ -206,26 +210,10 @@ export function adaptApolloReportToV2(
           idx === agentSteps.length - 1
             ? humanizeReportText(report.conclusion)
             : "影响继续向下游模块传递",
-        confidence: report.agent_diagnosis?.confidence ?? 0.8,
-        evidence_ids: mapped.length ? mapped : index[0] ? [index[0].id] : [],
+        confidence: report.agent_diagnosis.confidence,
+        evidence_ids: mapped,
       });
     });
-  } else if (report.candidates.length > 0 && index.length > 0) {
-    const primaryCandidate = report.candidates[0];
-    const linked = primaryCandidate.evidence_ids
-      .map((id) => v2IdByRawId.get(id))
-      .filter((id): id is string => Boolean(id));
-    if (linked.length > 0) {
-      const firstEv = evidenceByV2Id.get(linked[0])!;
-      causalChains.push({
-        id: "causal-0001",
-        observation: `${fmt(firstEv.t_s, 2)} 秒 · ${moduleZh(firstEv.module)}：${humanizeReportText(firstEv.title)}`,
-        mechanism: "结合实时安全规约监测与多模块专项核验综合判定",
-        possible_impact: `建议优先排查${moduleZh(primaryCandidate.module)}及其下游数据传递情况`,
-        confidence: 0.78,
-        evidence_ids: linked,
-      });
-    }
   }
 
   const recommendations: Recommendation[] = report.recommendations.map((rec, idx) => {
@@ -233,7 +221,7 @@ export function adaptApolloReportToV2(
       report.candidates[idx]?.evidence_ids
         .map((id) => v2IdByRawId.get(id))
         .filter((id): id is string => Boolean(id)) ??
-      (index[0] ? [index[0].id] : []);
+      [];
     return {
       id: `recommendation-${String(idx + 1).padStart(4, "0")}`,
       priority: idx === 0 && report.candidates.length > 0 ? "high" : "medium",
@@ -251,9 +239,9 @@ export function adaptApolloReportToV2(
     metrics.prediction_error_m?.max ?? 0,
   );
   const minClearance = metrics.clearance_m?.min ?? null;
-  const predCount = report.evidence.filter((e) => e.module === "Prediction").length;
-  const planCount = report.evidence.filter((e) => e.module === "Planning").length;
-  const ctrlCount = report.evidence.filter((e) => e.module === "Control").length;
+  const predCount = report.evidence.filter((e) => isAnomaly(e) && e.module === "Prediction").length;
+  const planCount = report.evidence.filter((e) => isAnomaly(e) && e.module === "Planning").length;
+  const ctrlCount = report.evidence.filter((e) => isAnomaly(e) && e.module === "Control").length;
   const missingTopics = report.scene.missing_topics ?? [];
 
   const dataQuality: DataQualityFinding[] = [];
@@ -277,9 +265,9 @@ export function adaptApolloReportToV2(
         }
       : {
           mode: "local-harness",
-          model: null,
-          attempted: false,
-          fallback_reason: "disabled",
+          model: agentDiag?.model ?? null,
+          attempted: report.mode === "agent",
+          fallback_reason: report.mode === "agent" ? "unavailable" : "disabled",
         };
 
   const defaultEv =
@@ -314,10 +302,10 @@ export function adaptApolloReportToV2(
         data_quality: clampScore(100 - missingTopics.length * 16),
         overall:
           report.candidates.length > 0
-            ? clampScore(52 + report.candidates.length * 18 + Math.min(20, report.evidence.length * 4))
+            ? clampScore(52 + report.candidates.length * 18 + Math.min(20, timeline.length * 4))
             : 18,
         confidence:
-          agentDiag?.confidence ?? (report.candidates.length > 0 ? 0.82 : 0.4),
+          agentDiag?.confidence ?? 0, // ReportV2 requires a number; offline confidence is hidden by the report view.
       },
       priority_findings: findings,
       finding_explanations: findingExplanations,
@@ -339,9 +327,9 @@ export function adaptApolloReportToV2(
         duration_seconds: report.scene.duration_s ?? report.window.end_s,
         frame_count: report.trajectory_control?.sample_count ?? 0,
         peak_risk:
-          report.candidates.length > 0 ? "high" : report.evidence.length > 0 ? "medium" : "low",
-        high_risk_frames: report.evidence.length,
-        medium_risk_frames: 0,
+          report.candidates.length > 0 ? "high" : timeline.length > 0 ? "medium" : "low",
+        high_risk_frames: new Set(timeline.filter((e) => e.risk === "high").map((e) => e.peak_time)).size,
+        medium_risk_frames: new Set(timeline.filter((e) => e.risk === "medium").map((e) => e.peak_time)).size,
         control_conflict_frames: ctrlCount,
         max_speed_kmh: metrics.actual_speed_mps ? metrics.actual_speed_mps.max * 3.6 : null,
       },

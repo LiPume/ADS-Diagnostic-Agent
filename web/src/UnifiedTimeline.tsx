@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Pause, Play, SkipBack, SkipForward, SlidersHorizontal } from "lucide-react";
+import { Pause, Play, SkipBack, SkipForward, ChevronLeft, ChevronRight, SlidersHorizontal } from "lucide-react";
 import { fmt, type Event } from "./data";
 
 export type EventModuleFilter = "all" | "Prediction" | "Planning" | "Control" | "STL";
@@ -35,6 +35,7 @@ export function UnifiedTimeline({
   onSeek,
   onRateChange,
   onSelectEvent,
+  adjacentFrames,
   supportWindow = false,
 }: {
   currentTime: number;
@@ -51,6 +52,7 @@ export function UnifiedTimeline({
   onRateChange: (rate: number) => void;
   onSelectEvent?: (marker: TimelineMarker) => void;
   supportWindow?: boolean;
+  adjacentFrames?: { prev_s: number | null; next_s: number | null };
 }) {
   const [windowEditorOpen, setWindowEditorOpen] = useState(false);
   const [draftStart, setDraftStart] = useState("");
@@ -119,6 +121,15 @@ export function UnifiedTimeline({
           <SkipForward size={12} />
         </button>
 
+        {adjacentFrames && (["prev_s", "next_s"] as const).map((key) => {
+          const t = adjacentFrames[key];
+          const label = key === "prev_s" ? "上一帧" : "下一帧";
+          return <button key={key} type="button" className="unified-timeline__step"
+            title={label} aria-label={label} disabled={t == null}
+            onClick={() => t != null && onSeek(t)}>
+            {key === "prev_s" ? <ChevronLeft size={13} /> : <ChevronRight size={13} />}
+          </button>;
+        })}
         <span className="unified-timeline__clock" aria-label="当前回放进度">
           <strong className="unified-timeline__clock-cur">{fmt(currentTime, 2)}</strong>
           <span className="unified-timeline__clock-sep">/</span>
