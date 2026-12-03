@@ -8,6 +8,9 @@ import {
   isAnomaly,
   wrapAngleLerp,
   stlVerdict,
+  stlReportStatus,
+  stlReportDetail,
+  type StlRuleResult,
   type ApolloEnvironment,
   type Forecast,
   type Report,
@@ -29,6 +32,22 @@ describe("unified cockpit core math & adapters", () => {
     expect(stlVerdict({ applicable: true, violated: true })).toBe("FAIL");
     expect(stlVerdict({ applicable: true, violated: false })).toBe("PASS");
     expect(stlVerdict({ applicable: true, violated: false, verdict: "UNKNOWN" })).toBe("UNKNOWN");
+  });
+
+  it("retains whole-window UNKNOWN while reporting checked samples from archived reports", () => {
+    const rule: StlRuleResult = {
+      name: "NO_COLLISION", title: "", kind: "safety_rule", formula: "", status: "unknown",
+      verdict: "UNKNOWN", violated: null, applicable: true, robustness: null, first_violation_t_s: null,
+      coverage: { total_frames: 239, decidable_frames: 238, window_covered: false },
+      reason: "观测、消息新鲜度或时间窗口覆盖不足。",
+    };
+    expect(stlVerdict(rule)).toBe("UNKNOWN");
+    expect(stlReportStatus(rule)).toBe("PARTIAL");
+    expect(stlReportDetail(rule, 8.10027)).toContain("可判 238/239 帧，未见违规。首条自车定位在 8.10 秒");
+    expect(stlReportStatus({ ...rule, verdict: "FAIL" })).toBe("FAIL");
+    expect(stlReportStatus({ ...rule, coverage: { ...rule.coverage!, decidable_frames: 0 } })).toBe("UNKNOWN");
+    expect(stlReportStatus({ ...rule, coverage: undefined })).toBe("UNKNOWN");
+    expect(stlReportDetail({ ...rule, name: "RED_LIGHT_COMPLIANCE" })).toContain("238/239 段");
   });
 
   it("takes the shortest heading arc through both sides of ±π", () => {

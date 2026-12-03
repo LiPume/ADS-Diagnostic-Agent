@@ -238,11 +238,23 @@ def _red_entry(previous, current, signals, contact, light_topic):
     return None if unknown else 1.0
 
 
-def _rule(name, title, formula, times, bounds, start_ns, lo, hi, *, available=True, reason=None):
+def _rule(name, title, formula, times, bounds, start_ns, lo, hi, *, available=True, reason=None, pose_times=None):
     certain = (bounds[:, 0] > 0) | (bounds[:, 1] <= 0)
     failures = np.flatnonzero(bounds[:, 1] <= 0)
-    covered = (bool(times) and times[0] - lo <= MAX_GAP_NS and hi - times[-1] <= MAX_GAP_NS
-               and all(b-a <= MAX_GAP_NS for a, b in zip(times, times[1:])))
+    anchors = times if pose_times is None else pose_times
+    gaps = []
+    if not anchors:
+        gaps.append("所选时段没有自车定位")
+    else:
+        if anchors[0] - lo > MAX_GAP_NS:
+            gaps.append(f"定位从 {(anchors[0]-start_ns)/NS:.2f} 秒才开始")
+        if hi - anchors[-1] > MAX_GAP_NS:
+            gaps.append(f"最后一条定位在 {(anchors[-1]-start_ns)/NS:.2f} 秒")
+        internal = [(b-a, a, b) for a, b in zip(anchors, anchors[1:]) if b-a > MAX_GAP_NS]
+        if internal:
+            _, left, right = max(internal)
+            gaps.append(f"定位中断 {len(internal)} 处，最长一段为 {(left-start_ns)/NS:.2f}–{(right-start_ns)/NS:.2f} 秒")
+    covered = not gaps
     if not available:
         verdict = "NOT_APPLICABLE"
     elif len(failures):
@@ -251,7 +263,24 @@ def _rule(name, title, formula, times, bounds, start_ns, lo, hi, *, available=Tr
         verdict = "PASS"
     else:
         verdict = "UNKNOWN"
-        reason = "观测、消息新鲜度或时间窗口覆盖不足。"
+        details = list(gaps)
+        undecidable = len(times) - int(certain.sum())
+        if undecidable:
+            detail = {
+                "NO_COLLISION": "无法算出车辆与障碍物的净空",
+                "NO_STUCK": "无法判定低速后的恢复情况",
+                "SAFE_LANE_CHANGE": "无法核实变道条件或净空",
+                "OBSTACLE_NUDGE": "无法核实近障条件或随后的避让",
+                "SAFE_MERGE": "无法核实汇入条件或净空",
+                "NO_STOP_IN_JUNCTION": "无法核实路口内的行驶或驶离情况",
+                "RED_LIGHT_COMPLIANCE": "无法核实停止线穿越情况或对应灯色",
+                "STOP_LINE_COMPLIANCE": "无法核实停牌前的停车情况",
+            }[name]
+            unit = "段" if name == "RED_LIGHT_COMPLIANCE" else "帧"
+            details.append(f"{undecidable} {unit}{detail}")
+        if not times and anchors:
+            details.append("至少需要两条定位才能检查是否越线")
+        reason = "，".join(details) + "。"
     first = int(failures[0]) if verdict == "FAIL" else None
     # Expose a scalar only for an exact minimum. A violation witness still carries
     # its own bound when a different frame prevents determining the global minimum.
@@ -391,7 +420,7 @@ def run_live_stl_monitor(db, info: dict[str, Any], start_s: float, end_s: float,
     # The first pose starts the first observable interval. There is no predecessor
     # within the selected window, so it is not an entry candidate.
     rules.append(_rule("RED_LIGHT_COMPLIANCE", "红灯越线检查", "G(forwardCrossing -> !sameSignalRedDuringCrossing)",
-                       times[1:], _signal(red[1:]), start_ns, lo, hi,
+                       times[1:], _signal(red[1:]), start_ns, lo, hi, pose_times=times,
                        available=bool(signals and topics["traffic_light"].exists),
                        reason="需要有标识的信号灯停止线与红绿灯话题。"))
     rules[-1]["definition_variant"] = "product_red_entry_v1"

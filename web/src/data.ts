@@ -518,6 +518,7 @@ export type Scene = {
 export type Evidence = Event & { id: string; skill?: string };
 
 export type StlRuleResult = {
+  coverage?: { total_frames: number; decidable_frames: number; window_covered: boolean };
   name: string;
   title: string;
   formula: string;
@@ -538,6 +539,28 @@ export function stlVerdict(rule: Pick<StlRuleResult, "verdict" | "applicable" | 
   if (rule.violated === true) return "FAIL";
   if (rule.violated === false) return "PASS";
   return "UNKNOWN";
+}
+
+export function stlReportStatus(rule: Pick<StlRuleResult, "verdict" | "applicable" | "violated" | "coverage">) {
+  const verdict = stlVerdict(rule);
+  return verdict === "UNKNOWN" && (rule.coverage?.decidable_frames ?? 0) > 0 ? "PARTIAL" : verdict;
+}
+
+export function stlReportDetail(rule: StlRuleResult, lateFirstPose?: number) {
+  const coverage = rule.coverage;
+  if (stlVerdict(rule) !== "UNKNOWN") return rule.reason ?? "按规约完成检查";
+  if (!coverage) return rule.reason ?? "缺少可判定的记录。";
+  // Archived reports have counts but only a generic sentence for UNKNOWN.
+  const detail = rule.reason && rule.reason !== "观测、消息新鲜度或时间窗口覆盖不足。"
+    ? rule.reason
+    : !coverage.window_covered
+      ? lateFirstPose != null ? `首条自车定位在 ${lateFirstPose.toFixed(2)} 秒，此前时段无法核验。` : "定位未覆盖整个所选时段。"
+      : "";
+  const unit = rule.name === "RED_LIGHT_COMPLIANCE" ? "段" : "帧";
+  const checked = coverage.decidable_frames > 0
+    ? `可判 ${coverage.decidable_frames}/${coverage.total_frames} ${unit}，未见违规。`
+    : `可判 0/${coverage.total_frames} ${unit}。`;
+  return checked + detail;
 }
 
 export type StlMonitorResult = {

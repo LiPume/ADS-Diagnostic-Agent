@@ -2084,6 +2084,8 @@ export default function ProductRoot() {
             isApollo && adaptedApolloReport ? (
               <ApolloReportSummaryStrip
                 report={adaptedApolloReport.raw}
+                firstPoseS={apolloScene?.record_sha256 && apolloScene.record_sha256 === adaptedApolloReport.raw.scene.record_sha256
+                  ? apolloScene.first_ego_s : undefined}
                 historical={adaptedApolloReport.historical}
                 onSeek={seekApollo}
                 onOpenLive={() => requestCockpitScreen("live")}

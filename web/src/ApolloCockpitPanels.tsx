@@ -34,7 +34,8 @@ import {
   formatSpeed,
   isAnomaly,
   speedKmh,
-  stlVerdict,
+  stlReportStatus,
+  stlReportDetail,
   request,
   scenePath,
   url,
@@ -147,7 +148,8 @@ const SKILL_STATUS_LABELS: Record<string, { text: string; tone: "err" | "ok" | "
 const STL_STATUS_LABELS: Record<string, { text: string; tone: "err" | "ok" | "muted" }> = {
   PASS: { text: "通过", tone: "ok" },
   FAIL: { text: "违反", tone: "err" },
-  UNKNOWN: { text: "观测不足", tone: "muted" },
+  PARTIAL: { text: "部分已查", tone: "muted" },
+  UNKNOWN: { text: "无法判定", tone: "muted" },
   NOT_APPLICABLE: { text: "不适用", tone: "muted" },
 };
 
@@ -1016,24 +1018,28 @@ export function ApolloDiagnosisActionPanel({
  */
 export function ApolloReportSummaryStrip({
   report,
+  firstPoseS,
   historical,
   onSeek,
   onOpenLive,
 }: {
   report: Report;
+  firstPoseS?: number | null;
   historical: HistoricalHintRun[];
   onSeek: (t: number) => void;
   onOpenLive: () => void;
 }) {
+  const lateFirstPose = firstPoseS != null && firstPoseS > report.window.start_s ? firstPoseS : undefined;
   const agent = report.agent_diagnosis;
   const stl = report.stl_monitor;
   const skills = report.hint_skills ?? [];
   const isAgent = report.mode === "agent" && agent?.status === "completed";
   const rawTopModule = (isAgent && agent.root_cause_module) || report.candidates[0]?.module || null;
   const topModule = rawTopModule ? moduleToZh(rawTopModule) : "根因未确定";
-  const verdicts = (stl?.rules ?? []).map(stlVerdict);
+  const verdicts = (stl?.rules ?? []).map(stlReportStatus);
   const stlViolated = verdicts.filter((v) => v === "FAIL").length;
   const stlPassed = verdicts.filter((v) => v === "PASS").length;
+  const stlPartial = verdicts.filter((v) => v === "PARTIAL").length;
   const stlUnknown = verdicts.filter((v) => v === "UNKNOWN").length;
   const stlNA = verdicts.filter((v) => v === "NOT_APPLICABLE").length;
   const anomalousSkills = skills.filter((s) => s.status === "anomalous").length;
@@ -1086,7 +1092,7 @@ export function ApolloReportSummaryStrip({
               跳至首次违规 {firstViolationTime.toFixed(2)} 秒
             </button>
           ) : (
-            <small>观测不足 {stlUnknown} 项 · 不适用 {stlNA} 项</small>
+            <small>部分已查 {stlPartial} 项 · 无法判定 {stlUnknown} 项 · 不适用 {stlNA} 项</small>
           )}
         </div>
 
@@ -1106,7 +1112,7 @@ export function ApolloReportSummaryStrip({
           <details className="dg-accordion">
             <summary>
               <SlidersHorizontal size={15} aria-hidden="true" />
-              <span>实时安全规约检查详情（违反 {stlViolated} · 通过 {stlPassed} · 观测不足 {stlUnknown} · 不适用 {stlNA}）</span>
+              <span>实时安全规约检查详情（违反 {stlViolated} · 通过 {stlPassed} · 部分已查 {stlPartial} · 无法判定 {stlUnknown} · 不适用 {stlNA}）</span>
             </summary>
             <div className="dg-accordion__body">
               <div className="dg-table-wrap">
@@ -1122,7 +1128,7 @@ export function ApolloReportSummaryStrip({
                   </thead>
                   <tbody>
                     {stl.rules.map((r) => {
-                      const badge = STL_STATUS_LABELS[stlVerdict(r)];
+                      const badge = STL_STATUS_LABELS[stlReportStatus(r)];
                       return (
                         <tr key={r.name}>
                           <td>
@@ -1148,7 +1154,7 @@ export function ApolloReportSummaryStrip({
                               "—"
                             )}
                           </td>
-                          <td>{r.reason ?? "按规约完成检查"}</td>
+                          <td>{stlReportDetail(r, lateFirstPose)}</td>
                         </tr>
                       );
                     })}
