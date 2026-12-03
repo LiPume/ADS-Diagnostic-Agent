@@ -11,8 +11,13 @@ const local = origin === 'https://127.0.0.1:18443';
   const browser = await chromium.launch({channel:'chrome', args:['--enable-webgl','--enable-unsafe-swiftshader']});
   try {
     const guest = await browser.newContext({ignoreHTTPSErrors:local});
-    for (const path of ['/', '/api/v1/scenes', '/ws', '/scenes.json']) {
+    for (const path of ['/app', '/api/v1/scenes', '/ws', '/scenes.json']) {
       assert.equal((await guest.request.get(base+path)).status(), 401);
+    }
+    if (!local) {
+      const landing = await guest.newPage();
+      await landing.goto(base+'/');
+      assert.ok(await landing.getByRole('link',{name:'进入工作台'}).isVisible());
     }
     await guest.close();
     for (const [width, height] of [[1440,900], [1920,1080]]) {
@@ -23,7 +28,7 @@ const local = origin === 'https://127.0.0.1:18443';
       const crossOrigin = new Set();
       page.on('pageerror', e => errors.push(e.message));
       page.on('request', r => {if (/^https?:/.test(r.url()) && new URL(r.url()).origin !== origin) crossOrigin.add(new URL(r.url()).origin);});
-      await page.goto(base+'/?cockpit=1&source=apollo&scene='+encodeURIComponent(scene));
+      await page.goto(base+'/app?cockpit=1&source=apollo&scene='+encodeURIComponent(scene));
       await page.getByRole('button',{name:'02 分析工作台',exact:true}).click();
       const slider = page.locator('.unified-timeline__slider:visible').first();
       await slider.waitFor();

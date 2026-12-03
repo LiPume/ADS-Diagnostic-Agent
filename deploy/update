@@ -32,10 +32,11 @@ fi
 (cd "$front" && env -i PATH="$PATH" HOME="$HOME" VITE_DRIVEGUARD_DEMO=1 npm run build -- --base /driveguard/)
 unlink "$stage/.local/frontend/dist/scenes.json"
 pkg="$stage/package"
-mkdir -p "$pkg/upstream"
+mkdir -p "$pkg/upstream" "$pkg/entry"
+cp "$stage/deploy/entry.html" "$pkg/entry/index.html"
 cp "$stage/"*.py "$stage/requirements.lock" "$pkg/"
 cp -R "$stage/server" "$stage/.local/frontend/dist" "$pkg/"
 git -C "$stage/upstream" archive HEAD backend harness/src | tar -xf - -C "$pkg/upstream"
 printf '%s\n' "$rev" > "$pkg/REVISION"
-tar -czf "$stage/release.tgz" -C "$pkg" .
+COPYFILE_DISABLE=1 tar -czf "$stage/release.tgz" -C "$pkg" .
 "$DG_SSH" "/srv/driveguard/activate $rev" < "$stage/release.tgz"

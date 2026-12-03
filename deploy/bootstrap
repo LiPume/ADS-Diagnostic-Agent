@@ -25,6 +25,7 @@ install -m644 "$here/driveguard.service" /etc/systemd/system/driveguard.service
 install -m755 "$here/activate" /srv/driveguard/activate
 install -m640 -g caddy "$here/Caddy.routes" /etc/driveguard/Caddy.routes
 printf '%s\n' '{"version":1,"scenes":[]}' >/srv/driveguard/cases/public/scenes.json
+chmod 644 /srv/driveguard/cases/public/scenes.json
 # Secure out-of-band delivery: root can retrieve the one-time generated passphrase later.
 umask 077
 if [[ -n ${DG_AUTH_HASH_FILE:-} ]]; then

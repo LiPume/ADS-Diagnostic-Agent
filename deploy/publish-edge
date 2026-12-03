@@ -12,7 +12,13 @@ curl -fsS --max-time 8 "$stock/api/v1/health" >/dev/null
 if grep -Fq "import $site" "$cfg"; then echo 'DriveGuard site already imported'; exit 0; fi
 umask 027
 cat > "$site" <<'SITE'
-redir /driveguard /driveguard/ 308
+@dg_entry path /driveguard /driveguard/
+handle @dg_entry {
+    root * /srv/driveguard/current/entry
+    rewrite * /index.html
+    header Cache-Control "no-cache"
+    file_server
+}
 handle_path /driveguard/* {
     import /etc/driveguard/Caddy.routes
 }
@@ -45,6 +51,7 @@ rollback_edge() {
 trap rollback_edge ERR
 systemctl reload caddy
 curl -fsS --retry 2 --max-time 8 "$stock/api/v1/health" >/dev/null
-test "$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "$stock/driveguard/")" = 401
+test "$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "$stock/driveguard/app")" = 401
+curl -fsS --max-time 8 "$stock/driveguard/" | grep -q "进入工作台"
 trap - ERR
 echo "Caddy backup: $backup/Caddyfile"
