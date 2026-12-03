@@ -43,7 +43,12 @@ describe("unified cockpit core math & adapters", () => {
     };
     expect(stlVerdict(rule)).toBe("UNKNOWN");
     expect(stlReportStatus(rule)).toBe("PARTIAL");
-    expect(stlReportDetail(rule, 8.10027)).toContain("可判 238/239 帧，未见违规。首条自车定位在 8.10 秒");
+    expect(stlReportDetail(rule)).toBe("238/239 帧可判，已查部分无违规");
+    const complete = { ...rule, coverage: { total_frames: 182, decidable_frames: 182, window_covered: false } };
+    expect(stlReportStatus(complete)).toBe("SAMPLE_PASS");
+    expect(stlVerdict(complete)).toBe("UNKNOWN");
+    expect(stlReportDetail(complete)).toBe("—");
+    expect(stlReportStatus({ ...complete, verdict: "FAIL" })).toBe("FAIL");
     expect(stlReportStatus({ ...rule, verdict: "FAIL" })).toBe("FAIL");
     expect(stlReportStatus({ ...rule, coverage: { ...rule.coverage!, decidable_frames: 0 } })).toBe("UNKNOWN");
     expect(stlReportStatus({ ...rule, coverage: undefined })).toBe("UNKNOWN");

@@ -447,7 +447,12 @@ def run_live_stl_monitor(db, info: dict[str, Any], start_s: float, end_s: float,
                     "first_violation_ns": r["first_violation_ns"], "start_s": max(start_s, round(anchor-1, 4)),
                     "end_s": min(end_s, round(anchor+1, 4)), "robustness": r["robustness"], "source": "live_stl_monitor"}
     counts = Counter(r["verdict"] for r in rules)
-    return {"engine": "hint-stl-live-v2", "applicable": bool(frames), "frame_count": len(frames),
+    sample_span = {
+        "start_s": (times[0] - start_ns) / NS,
+        "end_s": (times[-1] - start_ns) / NS,
+        "gap_count": sum(b - a > MAX_GAP_NS for a, b in zip(times, times[1:])),
+    } if times else None
+    return {"sample_span": sample_span, "engine": "hint-stl-live-v2", "applicable": bool(frames), "frame_count": len(frames),
             "map_available": bool(map_data and map_data.get("available")), "has_traffic_lights": topics["traffic_light"].exists,
             "has_ego_geometry": has_geometry, "geometry_note": None if has_geometry else "自车尺寸未知，相关距离和越线判断可能无法核验。",
             "observation_counts": quality, "verdict_counts": {k: counts[k] for k in ("PASS", "FAIL", "UNKNOWN", "NOT_APPLICABLE")},

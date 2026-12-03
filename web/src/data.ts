@@ -543,27 +543,26 @@ export function stlVerdict(rule: Pick<StlRuleResult, "verdict" | "applicable" | 
 
 export function stlReportStatus(rule: Pick<StlRuleResult, "verdict" | "applicable" | "violated" | "coverage">) {
   const verdict = stlVerdict(rule);
-  return verdict === "UNKNOWN" && (rule.coverage?.decidable_frames ?? 0) > 0 ? "PARTIAL" : verdict;
+  if (verdict !== "UNKNOWN") return verdict;
+  const c = rule.coverage;
+  if (!c || !c.decidable_frames) return "UNKNOWN";
+  // All recorded samples decided and no FAIL witness. The requested window can still be UNKNOWN.
+  return c.decidable_frames === c.total_frames ? "SAMPLE_PASS" : "PARTIAL";
 }
 
-export function stlReportDetail(rule: StlRuleResult, lateFirstPose?: number) {
-  const coverage = rule.coverage;
-  if (stlVerdict(rule) !== "UNKNOWN") return rule.reason ?? "按规约完成检查";
-  if (!coverage) return rule.reason ?? "缺少可判定的记录。";
-  // Archived reports have counts but only a generic sentence for UNKNOWN.
-  const detail = rule.reason && rule.reason !== "观测、消息新鲜度或时间窗口覆盖不足。"
-    ? rule.reason
-    : !coverage.window_covered
-      ? lateFirstPose != null ? `首条自车定位在 ${lateFirstPose.toFixed(2)} 秒，此前时段无法核验。` : "定位未覆盖整个所选时段。"
-      : "";
-  const unit = rule.name === "RED_LIGHT_COMPLIANCE" ? "段" : "帧";
-  const checked = coverage.decidable_frames > 0
-    ? `可判 ${coverage.decidable_frames}/${coverage.total_frames} ${unit}，未见违规。`
-    : `可判 0/${coverage.total_frames} ${unit}。`;
-  return checked + detail;
+export function stlReportDetail(rule: StlRuleResult) {
+  const status = stlReportStatus(rule);
+  if (status === "NOT_APPLICABLE") return rule.reason ?? "缺少规约所需条件";
+  if (status === "PARTIAL" && rule.coverage) {
+    const unit = rule.name === "RED_LIGHT_COMPLIANCE" ? "段" : "帧";
+    return `${rule.coverage.decidable_frames}/${rule.coverage.total_frames} ${unit}可判，已查部分无违规`;
+  }
+  if (status === "UNKNOWN") return rule.reason ?? "缺少判定依据";
+  return "—";
 }
 
 export type StlMonitorResult = {
+  sample_span?: { start_s: number; end_s: number; gap_count: number } | null;
   engine: string;
   applicable: boolean;
   reason?: string | null;

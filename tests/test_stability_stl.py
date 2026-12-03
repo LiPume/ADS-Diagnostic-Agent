@@ -85,7 +85,9 @@ def test_recovery_horizon_endpoints_and_record_relative_startup(speed, end, expe
 
 def test_internal_gap_does_not_establish_continuous_stop():
     rows = [row for row in poses(10.1, 0, start=5) if not 6 < row[1] < 8]
-    assert monitor(rows, 5, 10.1)[0]["NO_STUCK"]["verdict"] == "UNKNOWN"
+    rules, result = monitor(rows, 5, 10.1)
+    assert rules["NO_STUCK"]["verdict"] == "UNKNOWN"
+    assert result["sample_span"] == {"start_s": 5., "end_s": 10.1, "gap_count": 1}
 
 
 def test_distinct_violations_return_real_indexed_anchors():
