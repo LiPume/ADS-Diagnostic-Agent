@@ -3267,3 +3267,165 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Keep the instrument grid independent of live text and message counts. */
+.cockpit-experience, .dg-settings-dialog, .ads-modal-dialog {
+  font-variant-numeric: tabular-nums;
+}
+.apollo-evidence-card, .apollo-chart-card, .ev-chain, .unified-timeline {
+  min-inline-size: 0;
+}
+.apollo-module-body, .dg-diag-console, .cockpit-monitor {
+  scrollbar-gutter: stable;
+}
+.apollo-pred-controls {
+  display: grid;
+  grid-template-columns: minmax(9em, 0.9fr) minmax(0, 1.2fr);
+  align-items: center;
+}
+.apollo-pin-action, .apollo-horizon-inline, .apollo-target-picker,
+.apollo-raw-trigger, .unified-timeline__controls button, .dg-diag-scope {
+  white-space: nowrap;
+}
+.apollo-pin-action { justify-content: center; }
+.apollo-horizon-inline {
+  display: grid;
+  grid-template-columns: 7em minmax(3em, 1fr);
+  min-width: 0;
+}
+.apollo-horizon-inline input { width: 100%; min-width: 0; margin: 0; }
+.apollo-target-picker select { inline-size: 9ch; }
+.cockpit-experience .apollo-kv-grid strong,
+.cockpit-experience .cockpit-monitor__details strong,
+.cockpit-experience .cockpit-monitor__overview strong {
+  display: block;
+  min-width: 0;
+  line-height: 1.4;
+  min-height: 1.4em;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cockpit-experience .cockpit-monitor__details, .apollo-kv-grid {
+  grid-auto-rows: minmax(3.4em, auto);
+}
+.cockpit-monitor__title strong { min-width: 6.6em; text-align: center; white-space: nowrap; }
+.cockpit-experience .unified-timeline__clock { width: 17ch; flex-basis: 17ch; }
+.unified-timeline__clock-cur { width: 7ch; }
+.unified-timeline__clock-dur { width: 9ch; }
+.unified-timeline__track-wrap { min-width: 4em; }
+.unified-timeline__win-btn { width: 14em; }
+.unified-timeline__step { flex: 0 0 2em; }
+.ev-chain__flow { grid-template-columns: minmax(0,1fr) 3.2em minmax(0,1fr) 3.2em minmax(0,1fr); }
+.cockpit-experience .ev-chain__node-main {
+  grid-template-rows: 1.6em 1.3em 2.8em;
+  align-content: start;
+  min-width: 0;
+  padding: 6px;
+}
+.ev-chain__node.has-anomaly { border-left-width: 1px; box-shadow: inset 2px 0 #d97724; }
+.cockpit-experience .ev-chain__summary {
+  line-height: 1.4;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ev-chain__seq { white-space: nowrap; }
+.ev-chain__edge.is-unverified .ev-chain__line {
+  background: #eef4f2; color: #536d65; border-color: #90a59f;
+}
+.ev-chain__nearest-hint {
+  display: grid;
+  align-items: center;
+  height: 3.4em;
+  box-sizing: border-box;
+  overflow: auto;
+  border: 1px solid #cbdcd7;
+  background: #f1f6f3;
+  color: #39584f;
+  line-height: 1.3;
+}
+.ev-chain__nearest-hint.is-complete { border-color: #9bbfb0; color: #285847; }
+.ev-chain__nearest-hint.has-fault { background: #fff1e5; border-color: #d3945f; color: #864522; }
+.ev-chain__actions { display: grid; grid-template-columns: repeat(2, 8em); gap: 6px; }
+.ev-chain__actions button {
+  padding: .3em .6em; border: 1px solid #aec7bd; border-radius: 5px;
+  background: #f4faf7; color: #254f42; font: inherit; cursor: pointer;
+}
+.ev-chain__actions button:disabled { color: #64756d; opacity: .65; cursor: default; }
+.apollo-diag-btn-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8em;
+}
+.dg-step-item__copy { min-width: 0; }
+.dg-step-item__copy span { display: block; max-height: 2.8em; line-height: 1.4; overflow: auto; }
+.dg-kpi-strip { grid-auto-rows: minmax(4em, auto); }
+.dg-kpi-strip strong { white-space: nowrap; overflow: auto; }
+.apollo-evidence-card { container: module-panel / inline-size; }
+@container module-panel (max-width: 460px) {
+  .cockpit-experience .ev-chain__node-main { grid-template-rows: 3.2em 1.3em 2.8em; }
+  .cockpit-experience .ev-chain__node-top { flex-direction: column; align-items: flex-start; gap: 1px; }
+  .ev-chain__flow { grid-template-columns: minmax(0,1fr) 2.8em minmax(0,1fr) 2.8em minmax(0,1fr); gap: 2px; }
+}
+@container module-panel (max-width: 290px) {
+  .apollo-pred-controls { grid-template-columns: minmax(0, 1fr); }
+  .apollo-panel-title__right { flex-wrap: wrap; }
+}
+@media (max-width: 760px) {
+  .unified-timeline__controls { flex-wrap: wrap; }
+  .unified-timeline__track-wrap { order: 1; flex-basis: 100%; }
+}
+.dg-feedback-slot { min-height: 3em; max-height: 4em; overflow-y: auto; }
+.dg-feedback-slot .dg-banner { margin: 0; }
+.dg-settings-dialog .dg-kpi-strip strong { min-inline-size: 0; }
+
+.telemetry-chart__cursor {
+  position: absolute; width: 1.5px; background: #78c9ef; pointer-events: none;
+}
+.telemetry-chart__tooltip { max-width: calc(100% - 16px); }
+.telemetry-chart__tooltip b { min-width: 8.5ch; text-align: right; white-space: nowrap; }
+.clearance-caliper__metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9em, 1fr));
+  min-height: 2.8em;
+}
+/* The timeline lives inside the video column, which can be much narrower than the window. */
+.unified-timeline { container: transport / inline-size; }
+@container transport (max-width: 48rem) {
+  .unified-timeline__controls {
+    display: grid;
+    grid-template-columns: repeat(5, 2.15em) minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: .375rem;
+    align-items: center;
+  }
+  .unified-timeline__controls > .unified-timeline__step,
+  .unified-timeline__controls > .unified-timeline__play {
+    width: 100%; min-width: 0; padding-inline: .2em;
+  }
+  .cockpit-experience .unified-timeline__clock {
+    justify-self: end; width: auto; max-width: 100%;
+  }
+  .unified-timeline__rate { grid-row: 1; grid-column: -2 / -1; }
+  .unified-timeline__track-wrap { grid-row: 2; grid-column: 1 / -1; min-width: 0; }
+  .unified-timeline__controls:has(.unified-timeline__win-btn) {
+    grid-template-columns: repeat(5, 2.15em) minmax(0, 1fr) minmax(0, 8.5em);
+  }
+  .unified-timeline__controls:has(.unified-timeline__win-btn) .unified-timeline__track-wrap {
+    grid-column-end: -2;
+  }
+  .unified-timeline__win-btn {
+    grid-row: 2; grid-column: -2 / -1;
+    width: 100%; min-width: 0; padding-inline: .2em;
+  }
+  .unified-timeline__rate { justify-self: end; }
+}
+@container transport (max-width: 25rem) {
+  .unified-timeline__controls, .unified-timeline__controls:has(.unified-timeline__win-btn) {
+    grid-template-columns: repeat(5, minmax(1.5em, 2.1em)) minmax(0, 1fr) 3.3em;
+    column-gap: .2rem;
+  }
+  .unified-timeline__controls:has(.unified-timeline__win-btn) .unified-timeline__track-wrap {
+    grid-column: 1 / 6;
+  }
+  .unified-timeline__win-btn { grid-column: 6 / -1; justify-self: end; width: max-content; max-width: 100%; }
+}

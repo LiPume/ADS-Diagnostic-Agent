@@ -14,12 +14,15 @@ import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import anyio
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -30,9 +33,9 @@ from apollo_store import ApolloStore
 from hint_agent import AgentDiagnosisError, run_hint_agent
 from hint_skills import run_all_hint_skills
 from hint_stl import run_live_stl_monitor
-from . import diagnosis, nuscenes
+from . import diagnosis, nuscenes, road_model
 from .history import Reports, historical, now
-from .model_config import ModelConfigStore
+from .model_config import ModelConfigStore, validate_base_url
 
 BASE = Path(__file__).resolve().parents[1]
 UPSTREAM = Path(os.getenv("AUTODRIVE_ROOT", BASE / "upstream")).resolve()
@@ -49,6 +52,8 @@ MODEL = tuple(
     os.getenv(k, "").strip() for k in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL")
 )
 MODEL_ENABLED = os.getenv("ADS_ENABLE_MODEL") == "1" and all(MODEL)
+if MODEL_ENABLED:
+    validate_base_url(MODEL[1])
 
 if not (UPSTREAM / "backend/server.py").is_file():
     raise RuntimeError("缺少固定版本 Autodrive，请运行产品安装脚本或配置 AUTODRIVE_ROOT。")
@@ -90,28 +95,25 @@ PHASE_LABELS = {
 
 
 def sync_upstream_model() -> None:
-    """Propagate the user's active visual API config (never author defaults) into the nuScenes module."""
-    creds = model_configs.resolve_runtime_credentials()
-    if creds:
-        original.OPENAI_API_KEY = creds["api_key"]
-        original.OPENAI_BASE_URL = creds["base_url"]
-        original.OPENAI_MODEL = creds["model"]
-    elif MODEL_ENABLED:
-        original.OPENAI_API_KEY, original.OPENAI_BASE_URL, original.OPENAI_MODEL = MODEL
-    else:
-        original.OPENAI_API_KEY = ""
-        original.OPENAI_BASE_URL = ""
-        original.OPENAI_MODEL = ""
+    """Disable the mounted upstream module’s process-wide model credentials."""
+    # The product resolves credentials per submission. The mounted upstream app
+    # only uses its local path; its legacy implicit provider retries stay disabled.
+    original.OPENAI_API_KEY = original.OPENAI_BASE_URL = original.OPENAI_MODEL = ""
 
 
 sync_upstream_model()
 
 
 def _resolve_active_credentials(profile_id: str | None = None) -> dict[str, Any] | None:
-    creds = model_configs.resolve_runtime_credentials(profile_id)
+    try:
+        creds = model_configs.resolve_runtime_credentials(profile_id)
+    except (ValueError, OSError):
+        raise HTTPException(409, "模型地址或凭据存储不可用，请在配置中心检查。") from None
     if creds:
         return creds
-    if MODEL_ENABLED and not profile_id:
+    if profile_id or model_configs.get_active_profile():
+        raise HTTPException(409, "所选模型配置的密钥不可用，请在配置中心重新保存。")
+    if MODEL_ENABLED:
         return {
             "id": "env-legacy",
             "provider": "Environment",
@@ -156,6 +158,7 @@ class ProfileUpdateRequest(BaseModel):
 
 
 class ConnectionTestRequest(BaseModel):
+    capability: Literal["connection", "function_calling"] = "connection"
     model_config = ConfigDict(extra="forbid")
     profile_id: str | None = None
     provider: str | None = Field(default=None, max_length=80)
@@ -185,10 +188,36 @@ class SceneGeometryRequest(BaseModel):
     rear_axle_offset: float | None = 0.0
 
 
+# Only the worker executing a job can see this in-memory configuration.
+# The upstream job token, history and public snapshots contain no credentials.
+_job_model: ContextVar[dict | None] = ContextVar("job_model", default=None)
+
+
 class ArchiveOnCompletion(DiagnosisJobManager):
     """Commit once under the upstream terminal-state lock, before publishing completion."""
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._queued_models = {}
+
+    def create(self, scene_key, data_version, force=False, *, credentials=None):
+        with self._lock:
+            record = super().create(scene_key, data_version, force)
+            if record.stage == "queued" and credentials:
+                self._queued_models.setdefault(record.job_id, dict(credentials))
+            return record
+
+    def _execute(self, job_id):
+        with self._lock:
+            config = self._queued_models.pop(job_id, None)
+        token = _job_model.set(config)
+        try:
+            return super()._execute(job_id)
+        finally:
+            _job_model.reset(token)
+
     def _add_terminal(self, job_id):
+        self._queued_models.pop(job_id, None)
         rec = self._jobs[job_id]
         if rec.stage == "complete" and rec.report and "imported" not in rec.report:
             try:
@@ -405,7 +434,9 @@ def run_job(scene_id, token, progress, cancelled):
     advance("evidence", 66)
     t_step = time.perf_counter()
     _trace_update_step(trace_key, "evidence", "running", "构建带消息序号与时间戳的可回放证据链")
-    evidence = diagnosis.build_grounded_evidence(analysis, stl_result, skill_bundle, start, end)
+    evidence = diagnosis.build_grounded_evidence(
+        analysis, stl_result, skill_bundle, start, end, scene_id=scene_id, target_id=target_id, origin_ns=meta.get("start_ns")
+    )
     _trace_update_step(
         trace_key,
         "evidence",
@@ -419,7 +450,7 @@ def run_job(scene_id, token, progress, cancelled):
     if mode in ("agent", "model"):
         advance("agent_reasoning", 74)
         t_step = time.perf_counter()
-        creds = _resolve_active_credentials(spec.get("profile_id"))
+        creds = _job_model.get()
         if not creds:
             _trace_update_step(trace_key, "agent_reasoning", "failed", "未配置可用的模型 API")
             raise RuntimeError("未配置可用的大模型 API，请先在「模型配置」中保存并测试连接。")
@@ -498,8 +529,21 @@ def run_job(scene_id, token, progress, cancelled):
     return report
 
 
+def run_road_job(scene_key, version, progress, cancelled):
+    creds = _job_model.get()
+    if not creds:
+        return original.run_scene_diagnosis(original.scene_catalog, scene_key, version, progress, cancelled=cancelled)
+    with road_model.provider_session(creds, model_configs, "road_diagnosis", scene_key) as client:
+        composer = original.create_model_narrative_composer(client, creds["model"])
+        report = original.run_scene_diagnosis(original.scene_catalog, scene_key, version, progress,
+                                               composer=composer, model_name=creds["model"], cancelled=cancelled)
+        if report.meta.generation.mode != "model-grounded":
+            raise ValueError("模型叙述未通过核验")
+        return report
+
+
 original.diagnosis_jobs.shutdown()
-original.diagnosis_jobs = ArchiveOnCompletion(original.run_diagnosis_pipeline)
+original.diagnosis_jobs = ArchiveOnCompletion(run_road_job)
 jobs = ArchiveOnCompletion(run_job, max_completed=40)
 
 
@@ -513,6 +557,18 @@ async def lifespan(_app):
 app = FastAPI(
     title="基于智能体的自动驾驶故障诊断与可视化分析平台", version="1.0", lifespan=lifespan
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    if request.url.path.startswith("/api/v1/model-config"):
+        # Pydantic includes the offending input (including secrets) in errors.
+        fields = [{"loc": error["loc"], "msg": "字段值无效", "type": error["type"]}
+                  for error in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": fields})
+    return await request_validation_exception_handler(request, exc)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?",
@@ -857,7 +913,8 @@ def snapshot(record):
 @app.post("/api/v1/scenes/{scene_id}/diagnoses", status_code=202)
 def diagnose(scene_id: str, req: DiagnosisRequest):
     meta = apollo_scene(scene_id)
-    if req.mode in ("agent", "model") and not _resolve_active_credentials(req.profile_id):
+    creds = _resolve_active_credentials(req.profile_id) if req.mode in ("agent", "model") else None
+    if req.mode in ("agent", "model") and not creds:
         raise HTTPException(409, "尚未配置可用的大模型 API，请先在「模型配置」中添加并保存模型。")
     end = meta["duration_s"] if req.end_s is None else req.end_s
     if not req.start_s <= end <= meta["duration_s"] + 1e-9:
@@ -867,7 +924,7 @@ def diagnose(scene_id: str, req: DiagnosisRequest):
     spec = req.model_dump()
     spec.update(end_s=end, run_nonce=time.time_ns())
     token = json.dumps(spec, sort_keys=True)
-    record = jobs.create(scene_id, token, force=True)
+    record = jobs.create(scene_id, token, force=True, credentials=creds)
     with _TRACE_LOCK:
         if len(_JOB_TOKEN_BY_ID) > 120:
             for k in list(_JOB_TOKEN_BY_ID.keys())[:40]:
@@ -979,4 +1036,37 @@ def export(report_id: str):
 
 
 # Upstream routes retain their WebSocket behavior and ReportV2 schema.
+@app.post("/api/v1/diagnoses", status_code=202)
+def create_road_diagnosis(req: original.CreateDiagnosisRequest):
+    return original.diagnosis_jobs.create(req.sceneKey, req.dataVersion, force=req.force,
+                                          credentials=_resolve_active_credentials()).public_snapshot()
+
+
+@app.get("/health")
+def health():
+    profile = model_configs.get_active_profile()
+    return {"status": "ok", "mode": "model" if profile or MODEL_ENABLED else "fallback",
+            "model": profile["model"] if profile else MODEL[2] if MODEL_ENABLED else ""}
+
+
+@app.websocket("/ws")
+async def road_websocket(socket: WebSocket):
+    await socket.accept()
+    try:
+        while True:
+            try:
+                payload = await socket.receive_json()
+                frame = original.extract_frame(payload)
+                def diagnose_frame():
+                    return road_model.diagnose_frame(original, frame, _resolve_active_credentials(), model_configs)
+                result = await run_in_threadpool(diagnose_frame)
+                await socket.send_json(result.model_dump())
+            except (RuntimeError, HTTPException):
+                await socket.send_json({"error": "模型请求或回复核验失败，请查看模型调用记录。"})
+            except (ValueError, TypeError, AttributeError):
+                await socket.send_json({"error": "当前帧数据无效。"})
+    except WebSocketDisconnect:
+        return
+
+
 app.mount("/", original.app)

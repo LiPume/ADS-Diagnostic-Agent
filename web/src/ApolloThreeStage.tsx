@@ -8,10 +8,11 @@ import {
 } from "react";
 import type { RefObject } from "react";
 import * as THREE from "three";
+import { StageOverlays, validXY } from "./stageOverlays";
+import "./apollo-stage.css";
 import {
   Compass,
   Crosshair,
-  Eye,
   Layers,
   Loader2,
   Navigation,
@@ -28,7 +29,6 @@ import {
   type Frame,
   type N,
   type PinnedPrediction,
-  type Point,
 } from "./data";
 
 export type CameraMode = "follow" | "oblique" | "bev" | "free";
@@ -57,23 +57,6 @@ export const DEFAULT_TRAJECTORY_LAYERS: TrajectoryLayers = {
 export function apolloToThree(x: number, y: number, z = 0): THREE.Vector3 {
   return new THREE.Vector3(x, z, y === 0 ? 0 : -y);
 }
-
-type ProjectedLabel = {
-  key: string;
-  anchorX: number;
-  anchorY: number;
-  x: number;
-  y: number;
-  boxW: number;
-  boxH: number;
-  side: "left" | "right";
-  kind: "obstacle" | "error" | "clearance" | "tick";
-  obstacleId?: number;
-  selected?: boolean;
-  primary: string;
-  secondary?: string;
-  tone?: "amber" | "emerald" | "cyan" | "coral" | "lime";
-};
 
 function decisionLabelZh(raw: string | null | undefined): string | undefined {
   if (!raw) return undefined;
@@ -118,7 +101,7 @@ function buildDashedRibbonGeometry(
   dashLen = 2.8,
   gapLen = 3.0,
 ): THREE.BufferGeometry | null {
-  if (pts.length < 2) return null;
+  if (pts.length < 2 || pts.some(p => !validXY(p))) return null;
   const positions: number[] = [];
   const indices: number[] = [];
   const half = width * 0.5;
@@ -205,7 +188,7 @@ function buildRibbonGeometry(
   yHeight: number,
   fadeTail = false,
 ): THREE.BufferGeometry | null {
-  if (pts.length < 2) return null;
+  if (pts.length < 2 || pts.some(p => !validXY(p))) return null;
   const positions: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
@@ -246,56 +229,6 @@ function buildRibbonGeometry(
   geom.setIndex(indices);
   geom.computeVertexNormals();
   return geom;
-}
-
-function addDirectionChevrons(
-  group: THREE.Group,
-  pts: { x: number; y: number }[],
-  color: number,
-  yHeight: number,
-  spacingM = 6.5,
-  scale = 0.65,
-) {
-  if (pts.length < 2) return;
-  let accum = spacingM * 0.45;
-  const shape = new THREE.BufferGeometry();
-  const verts = new Float32Array([
-    0.75 * scale, 0, 0,
-    -0.55 * scale, 0, -0.52 * scale,
-    -0.22 * scale, 0, 0,
-    0.75 * scale, 0, 0,
-    -0.22 * scale, 0, 0,
-    -0.55 * scale, 0, 0.52 * scale,
-  ]);
-  shape.setAttribute("position", new THREE.BufferAttribute(verts, 3));
-  const mat = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity: 0.92,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-
-  for (let i = 1; i < pts.length; i += 1) {
-    const a = pts[i - 1];
-    const b = pts[i];
-    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-    if (segLen < 1e-3) continue;
-    const heading = Math.atan2(b.y - a.y, b.x - a.x);
-    while (accum <= segLen) {
-      const u = accum / segLen;
-      const px = a.x + (b.x - a.x) * u;
-      const py = a.y + (b.y - a.y) * u;
-      const mesh = new THREE.Mesh(shape.clone(), mat.clone());
-      mesh.position.copy(apolloToThree(px, py, yHeight));
-      mesh.rotation.y = heading;
-      group.add(mesh);
-      accum += spacingM;
-    }
-    accum -= segLen;
-  }
-  shape.dispose();
-  mat.dispose();
 }
 
 function buildEgoVehicle(): {
@@ -555,40 +488,30 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
   clearGroup(group);
   if (!env) return;
 
+  // GPU attributes use float32. Keep static geometry in a scene-local
+  // coordinate system while the camera and log retain the Apollo coordinates.
+  const firstPose = env.motion.ego.find(validXY);
+  const ox = firstPose?.x ?? env.bounds.min_x, oy = firstPose?.y ?? env.bounds.min_y;
+  if (!validXY({x: ox, y: oy})) return;
+  group.position.set(ox, 0, -oy);
+  const local = ([x,y]: [number, number]) => ({x: x-ox, y: y-oy});
   if (!env.map.available) {
-    // Truthful fallback: local 3D metric scale rings around scene bounds center
-    const cx = (env.bounds.min_x + env.bounds.max_x) * 0.5;
-    const cy = (env.bounds.min_y + env.bounds.max_y) * 0.5;
-    const center = apolloToThree(cx, cy, 0);
-    [15, 30, 50, 75].forEach((r) => {
-      const pts = Array.from({ length: 72 }, (_, idx) => {
-        const a = (idx / 72) * Math.PI * 2;
-        return new THREE.Vector3(
-          center.x + Math.cos(a) * r,
-          0.025,
-          center.z + Math.sin(a) * r,
-        );
+    for (const radius of [15, 30, 50, 75]) {
+      const pts = Array.from({ length: 72 }, (_, i) => {
+        const angle = i * Math.PI / 36;
+        return new THREE.Vector3(Math.cos(angle)*radius, .025, Math.sin(angle)*radius);
       });
-      group.add(
-        new THREE.LineLoop(
-          new THREE.BufferGeometry().setFromPoints(pts),
-          new THREE.LineBasicMaterial({
-            color: 0x4b8792,
-            transparent: true,
-            opacity: 0.34,
-            depthWrite: false,
-          }),
-        ),
-      );
-    });
+      group.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({color: 0x4b8792, transparent:true, opacity:.34, depthWrite:false})));
+    }
     return;
   }
 
   // 1. Junction asphalt decks
   for (const junc of env.map.junctions) {
-    if (junc.points.length < 3) continue;
+    if (junc.points.length < 3 || !junc.points.every(([x,y]) => validXY({x,y}))) continue;
     const shape = new THREE.Shape(
-      junc.points.map(([x, y]) => new THREE.Vector2(x, y)),
+      junc.points.map(([x, y]) => new THREE.Vector2(x - ox, y - oy)),
     );
     const geom = new THREE.ShapeGeometry(shape);
     const pos = geom.attributes.position;
@@ -615,7 +538,7 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
   // 2. Lane asphalt ribbons & crisp ground-hugging MESH markings (never 1px hairline!)
   for (const lane of env.map.lanes) {
     for (const seg of lane.center) {
-      const pts = seg.map(([x, y]) => ({ x, y }));
+      const pts = seg.map(local);
       const roadGeom = buildRibbonGeometry(pts, 3.74, 0.015, false);
       if (roadGeom) {
         group.add(
@@ -653,7 +576,7 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
       if (kind === "VIRTUAL") return;
       for (const poly of polylines) {
         if (poly.length < 2) continue;
-        const pts = poly.map(([x, y]) => ({ x, y }));
+        const pts = poly.map(local);
         if (kind === "CURB") {
           const curbRibbon = buildRibbonGeometry(pts, 0.42, 0.068, false);
           if (curbRibbon) {
@@ -744,7 +667,7 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
   // 3. Crosswalks
   for (const cw of env.map.crosswalks) {
     if (cw.points.length < 3) continue;
-    const pts = [...cw.points, cw.points[0]].map(([x, y]) => ({ x, y }));
+    const pts = [...cw.points, cw.points[0]].map(local);
     const cwRibbon = buildRibbonGeometry(pts, 0.24, 0.038, false);
     if (cwRibbon) {
       group.add(
@@ -776,7 +699,7 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
           ? 0xf2645a
           : 0xf4c152;
     for (const sl of feat.stop_lines) {
-      const stopPts = sl.map(([x, y]) => ({ x, y }));
+      const stopPts = sl.map(local);
       const bar = buildRibbonGeometry(stopPts, 0.42, 0.04, false);
       if (bar) {
         group.add(
@@ -792,7 +715,7 @@ function buildMapIntoGroup(group: THREE.Group, env: ApolloEnvironment | undefine
         );
       }
       if (sl.length > 0) {
-        const anchor = apolloToThree(sl[0][0], sl[0][1], 0);
+        const anchor = apolloToThree(sl[0][0] - ox, sl[0][1] - oy, 0);
         const pole = new THREE.Mesh(
           new THREE.CylinderGeometry(0.06, 0.08, 3.2, 8),
           new THREE.MeshStandardMaterial({ color: 0x7d9da0 }),
@@ -816,6 +739,8 @@ export type PersistentApolloStageProps = {
   env?: ApolloEnvironment;
   frame?: Frame;
   currentTime: number;
+  playing: boolean;
+  playheadRef: RefObject<number>;
   selectedTargetId: N;
   onSelectTarget: (id: N) => void;
   pinnedPrediction: PinnedPrediction | null;
@@ -838,6 +763,8 @@ export function PersistentApolloStage({
   env,
   frame,
   currentTime,
+  playing,
+  playheadRef,
   selectedTargetId,
   onSelectTarget,
   pinnedPrediction,
@@ -857,7 +784,8 @@ export function PersistentApolloStage({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [webglError, setWebglError] = useState(false);
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
-  const [labels, setLabels] = useState<ProjectedLabel[]>([]);
+  const tagRef = useRef<HTMLSpanElement | null>(null);
+  const dirty = useRef(true);
   const [renderedSceneId, setRenderedSceneId] = useState<string>("");
 
   // Reparent the single persistent DOM host into the active screen's videoSlotRef!
@@ -868,16 +796,13 @@ export function PersistentApolloStage({
     targetSlot.appendChild(host);
   });
 
-  useEffect(
-    () => () => {
-      const host = hostRef.current;
-      const parking = parkingRef.current;
-      if (host && parking && host.parentElement !== parking) {
-        parking.appendChild(host);
-      }
-    },
-    [],
-  );
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    const parking = parkingRef.current;
+    return () => {
+      if (host && parking && host.parentElement !== parking) parking.appendChild(host);
+    };
+  }, []);
 
   // Orbit / Pan / Zoom camera rig state (preserved smoothly across frames!)
   const rigRef = useRef({
@@ -911,7 +836,7 @@ export function PersistentApolloStage({
     egoMesh: THREE.Group;
     egoBrakeMat: THREE.MeshBasicMaterial;
     obstaclesMap: Map<number, ObstacleVisual>;
-    overlayGroup: THREE.Group;
+    overlays: StageOverlays;
     raycaster: THREE.Raycaster;
     size: { width: number; height: number };
   } | null>(null);
@@ -949,6 +874,10 @@ export function PersistentApolloStage({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || runtimeRef.current) return;
+    const lost = (event: Event) => { event.preventDefault(); setWebglError(true); };
+    const restored = () => { dirty.current = true; setWebglError(false); };
+    canvas.addEventListener("webglcontextlost", lost);
+    canvas.addEventListener("webglcontextrestored", restored);
     try {
       const renderer = new THREE.WebGLRenderer({
         canvas,
@@ -956,7 +885,7 @@ export function PersistentApolloStage({
         alpha: false,
         powerPreference: "high-performance",
       });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(0x0c1922);
       scene.fog = new THREE.FogExp2(0x0c1922, 0.00145);
@@ -982,11 +911,11 @@ export function PersistentApolloStage({
 
       const mapGroup = new THREE.Group();
       const actorsGroup = new THREE.Group();
-      const overlayGroup = new THREE.Group();
+      const overlays = new StageOverlays();
       const { root: egoMesh, brakeMat: egoBrakeMat } = buildEgoVehicle();
       actorsGroup.add(egoMesh);
 
-      scene.add(mapGroup, overlayGroup, actorsGroup);
+      scene.add(mapGroup, overlays.group, actorsGroup);
 
       runtimeRef.current = {
         renderer,
@@ -998,9 +927,9 @@ export function PersistentApolloStage({
         egoMesh,
         egoBrakeMat,
         obstaclesMap: new Map(),
-        overlayGroup,
+        overlays,
         raycaster: new THREE.Raycaster(),
-        size: { width: 640, height: 360 },
+        size: { width: 0, height: 0 },
       };
       setWebglError(false);
     } catch {
@@ -1008,6 +937,8 @@ export function PersistentApolloStage({
     }
 
     return () => {
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", restored);
       const rt = runtimeRef.current;
       if (!rt) return;
       disposeObject3D(rt.scene);
@@ -1024,12 +955,14 @@ export function PersistentApolloStage({
       const rt = runtimeRef.current;
       if (!rt) return;
       const rect = host.getBoundingClientRect();
-      const width = Math.max(Math.round(rect.width), 280);
-      const height = Math.max(Math.round(rect.height), 180);
+      const width = Math.max(Math.round(rect.width), 1);
+      const height = Math.max(Math.round(rect.height), 1);
+      if (rt.size.width === width && rt.size.height === height) return;
       rt.size = { width, height };
       rt.camera.aspect = width / height;
       rt.camera.updateProjectionMatrix();
       rt.renderer.setSize(width, height, false);
+      dirty.current = true;
     };
     syncSize();
     const ro = new ResizeObserver(syncSize);
@@ -1041,7 +974,9 @@ export function PersistentApolloStage({
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
-    buildMapIntoGroup(rt.mapGroup, env);
+    buildMapIntoGroup(rt.mapGroup, env?.scene_id === sceneId ? env : undefined);
+    rt.overlays.reset();
+    dirty.current = true;
     // Clear pooled obstacles from previous scene
     rt.obstaclesMap.forEach((vis) => {
       rt.actorsGroup.remove(vis.root);
@@ -1069,7 +1004,7 @@ export function PersistentApolloStage({
   const focusKeyElements = useCallback(() => {
     const pose = interpolateMotionAt(env, currentTime);
     const ego = pose?.ego ?? frame?.ego;
-    if (!ego || ego.x == null || ego.y == null) return;
+    if (!ego || !validXY(ego)) return;
     const pts: [number, number][] = [[ego.x, ego.y]];
     if (activeTargetId !== null) {
       const obs =
@@ -1080,16 +1015,29 @@ export function PersistentApolloStage({
     if (forecastEval.computable && forecastEval.forecastXY && forecastEval.observedXY) {
       pts.push(forecastEval.forecastXY, forecastEval.observedXY);
     }
-    if (pts.length <= 1) {
+    dirty.current = true;
+    const selected = pts[1];
+    const distance = selected ? Math.hypot(selected[0]-ego.x, selected[1]-ego.y) : 0;
+    if (selected && validXY({x:selected[0],y:selected[1]}) && distance > 140 && distance < 2000) {
+      const h = ego.heading ?? 0;
+      const lead = cameraMode === "bev" ? 14 : 10;
+      rigRef.current.panX = selected[0] - ego.x - Math.cos(h)*lead;
+      rigRef.current.panZ = ego.y - selected[1] + Math.sin(h)*lead;
+      rigRef.current.distance = 26;
+      if (cameraMode === "follow") onCameraModeChange("oblique");
+      return;
+    }
+    const nearby = pts.filter(([x, y]) => validXY({ x, y }) && Math.hypot(x - ego.x, y - ego.y) <= 140);
+    if (nearby.length <= 1) {
       rigRef.current.panX = 0;
       rigRef.current.panZ = 0;
       rigRef.current.distance = 26;
       return;
     }
-    const minX = Math.min(...pts.map((p) => p[0]));
-    const maxX = Math.max(...pts.map((p) => p[0]));
-    const minY = Math.min(...pts.map((p) => p[1]));
-    const maxY = Math.max(...pts.map((p) => p[1]));
+    const minX = Math.min(...nearby.map((p) => p[0]));
+    const maxX = Math.max(...nearby.map((p) => p[0]));
+    const minY = Math.min(...nearby.map((p) => p[1]));
+    const maxY = Math.max(...nearby.map((p) => p[1]));
     const span = Math.max(18, Math.hypot(maxX - minX, maxY - minY));
     const mid = apolloToThree((minX + maxX) * 0.5, (minY + maxY) * 0.5, 0.6);
     const egoThree = apolloToThree(ego.x, ego.y, 0.6);
@@ -1135,6 +1083,7 @@ export function PersistentApolloStage({
   }, [currentTime, focusKeyElements, focusTrigger, frame]);
 
   const resetCamera = useCallback(() => {
+    dirty.current = true;
     rigRef.current.yawOffset = 0;
     rigRef.current.pitch = 0.46;
     rigRef.current.distance = 26;
@@ -1143,315 +1092,94 @@ export function PersistentApolloStage({
     onCameraModeChange("follow");
   }, [onCameraModeChange]);
 
-  // Rebuild trajectory / error / clearance overlays whenever frame, layers, horizon, or pin changes
+  // The paths belong to a published frame; the advancing clock only moves actors.
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
-    clearGroup(rt.overlayGroup);
-
-    const pose = interpolateMotionAt(env, currentTime);
-
-    // 1. Ego History Trail (quiet muted slate trail behind ego)
-    if (layers.egoHistory) {
-      const trailPts =
-        pose?.trail && pose.trail.length >= 2
-          ? pose.trail
-          : (frame?.trail ?? []).filter(
-              (p): p is { x: number; y: number } =>
-                typeof p.x === "number" && typeof p.y === "number",
-            );
-      const ribbon = buildRibbonGeometry(trailPts, 0.4, 0.036, true);
-      if (ribbon) {
-        rt.overlayGroup.add(
-          new THREE.Mesh(
-            ribbon,
-            new THREE.MeshBasicMaterial({
-              color: 0x6ea8ff,
-              vertexColors: true,
-              transparent: true,
-              opacity: 0.3,
-              side: THREE.DoubleSide,
-              depthWrite: false,
-            }),
-          ),
-        );
-      }
+    const o = rt.overlays;
+    o.begin();
+    dirty.current = true;
+    if (!frame || env?.scene_id !== sceneId) return;
+    const history = (frame.trail ?? []).filter(validXY);
+    if (layers.egoHistory) o.path("history", history, .4, .036, 0x6ea8ff, .38);
+    const planned = frame.planning?.points.filter(validXY) ?? [];
+    if (layers.egoPlanned) {
+      o.path("plan", planned, 1.66, .048, 0x38bdf8, .24);
+      o.path("center", planned, .22, .056, 0x7ee8ff, .88);
+      o.path("plan-arrows", planned, .3, .068, 0xc7f5ff, .92, "chevrons");
     }
-
-    // 2. Ego Future Planned Corridor (Tesla FSD / Waymo glowing blue lane carpet + chevrons)
-    if (layers.egoPlanned && frame?.planning?.points.length) {
-      const planPts = frame.planning.points.filter(
-        (p): p is Point & { x: number; y: number } =>
-          typeof p.x === "number" && typeof p.y === "number",
-      );
-      const corridor = buildRibbonGeometry(planPts, 1.66, 0.048, false);
-      if (corridor) {
-        rt.overlayGroup.add(
-          new THREE.Mesh(
-            corridor,
-            new THREE.MeshBasicMaterial({
-              color: 0x38bdf8,
-              transparent: true,
-              opacity: 0.24,
-              side: THREE.DoubleSide,
-              depthWrite: false,
-            }),
-          ),
-        );
-      }
-      const centerRibbon = buildRibbonGeometry(planPts, 0.22, 0.056, false);
-      if (centerRibbon) {
-        rt.overlayGroup.add(
-          new THREE.Mesh(
-            centerRibbon,
-            new THREE.MeshBasicMaterial({
-              color: 0x7ee8ff,
-              transparent: true,
-              opacity: 0.88,
-              side: THREE.DoubleSide,
-              depthWrite: false,
-            }),
-          ),
-        );
-      }
-      addDirectionChevrons(rt.overlayGroup, planPts, 0xc7f5ff, 0.068, 7.0, 0.62);
-    }
-
-    // 3. Target Predicted Trajectories (warm amber ribbon + milestone markers)
-    if (layers.targetPredicted && activePrediction?.modes.length) {
-      activePrediction.modes.forEach((mode, idx) => {
-        const mPts = mode.points.filter(
-          (p): p is Point & { x: number; y: number } =>
-            typeof p.x === "number" && typeof p.y === "number",
-        );
-        if (mPts.length < 2) return;
-        const isSelectedMode = idx === Math.min(selectedModeIdx, activePrediction.modes.length - 1);
-        const prob = typeof mode.probability === "number" ? mode.probability : 0.5;
-        const width = isSelectedMode ? 0.52 : Math.max(0.18, 0.34 * prob);
-        const opacity = isSelectedMode ? 0.56 : Math.max(0.22, 0.42 * prob);
-        const color = isSelectedMode ? 0xf59e0b : 0xd99b52;
-        const ribbon = buildRibbonGeometry(mPts, width, 0.072 + idx * 0.004, false);
-        if (ribbon) {
-          rt.overlayGroup.add(
-            new THREE.Mesh(
-              ribbon,
-              new THREE.MeshBasicMaterial({
-                color,
-                transparent: true,
-                opacity,
-                side: THREE.DoubleSide,
-                depthWrite: false,
-              }),
-            ),
-          );
-        }
-        if (isSelectedMode) {
-          addDirectionChevrons(rt.overlayGroup, mPts, 0xfde68a, 0.085, 5.5, 0.55);
-          [1, 2, 3].forEach((sec) => {
-            const tick = mPts.find((p) => typeof p.dt === "number" && Math.abs(p.dt - sec) < 0.08);
-            if (tick) {
-              const dot = new THREE.Mesh(
-                new THREE.SphereGeometry(0.18, 10, 10),
-                new THREE.MeshBasicMaterial({ color: 0xfcd34d }),
-              );
-              dot.position.copy(apolloToThree(tick.x, tick.y, 0.13));
-              rt.overlayGroup.add(dot);
-            }
-          });
+    if (layers.targetPredicted) {
+      activePrediction?.modes.forEach((mode, i) => {
+        const points = mode.points.filter(validXY);
+        const selected = i === Math.min(selectedModeIdx, activePrediction.modes.length - 1);
+        const p = mode.probability ?? .5;
+        o.path(`forecast-${i}`, points, selected ? .52 : Math.max(.18, .34*p), .072 + i*.004,
+               selected ? 0xf59e0b : 0xd99b52, selected ? .56 : Math.max(.22, .42*p));
+        if (!selected) return;
+        o.path("forecast-arrows", points, .28, .1, 0xfde68a, .92, "chevrons");
+        for (const sec of [1, 2, 3]) {
+          const tick = mode.points.find(p => p.dt != null && Math.abs(p.dt-sec) < .08 && validXY(p));
+          if (tick && validXY(tick)) o.mark(`tick-${sec}`, tick.x, tick.y, .13, 0xfcd34d, .18);
         }
       });
     }
-
-    // 4. Target Post-hoc Actual Observed Trajectory (crisp emerald dashed ribbon mesh!)
-    if (layers.targetObserved && activePrediction) {
-      const obsPts =
-        "observedSamples" in activePrediction
-          ? activePrediction.observedSamples
-          : (activePrediction.observed_samples ?? activePrediction.observed_track ?? []);
-      const validObs = obsPts.filter(
-        (p): p is { x: number; y: number; dt?: N } =>
-          typeof p.x === "number" && typeof p.y === "number",
-      );
-      if (validObs.length >= 2) {
-        const dashedMesh = buildDashedRibbonGeometry(validObs, 0.24, 0.084, 1.5, 1.1);
-        if (dashedMesh) {
-          rt.overlayGroup.add(
-            new THREE.Mesh(
-              dashedMesh,
-              new THREE.MeshBasicMaterial({
-                color: 0x34d399,
-                transparent: true,
-                opacity: 0.92,
-                side: THREE.DoubleSide,
-                depthWrite: false,
-              }),
-            ),
-          );
-        }
-      }
+    if (activePrediction && layers.targetObserved) {
+      const track = "observedSamples" in activePrediction ? activePrediction.observedSamples :
+        activePrediction.observed_samples ?? activePrediction.observed_track ?? [];
+      o.path("observed", track.filter(validXY), .24, .084, 0x34d399, .92, "dashes");
     }
-
-    // 5. Forecast vs Observation Error Tether & Ghost Poses at +horizonS
-    if (
-      (layers.targetPredicted || layers.targetObserved) &&
-      forecastEval.computable &&
-      forecastEval.forecastXY &&
-      forecastEval.observedXY
-    ) {
-      const [fx, fy] = forecastEval.forecastXY;
-      const [ox, oy] = forecastEval.observedXY;
-      const pPred = apolloToThree(fx, fy, 0.55);
-      const pObs = apolloToThree(ox, oy, 0.55);
-
-      // Ghost predicted box (amber wireframe)
-      const ghostBoxGeom = new THREE.BoxGeometry(3.8, 1.35, 1.82);
-      const predGhost = new THREE.LineSegments(
-        new THREE.EdgesGeometry(ghostBoxGeom),
-        new THREE.LineBasicMaterial({ color: 0xffb347 }),
-      );
-      predGhost.position.set(pPred.x, 0.72, pPred.z);
-      rt.overlayGroup.add(predGhost);
-
-      // Ghost observed box (emerald wireframe)
-      const obsGhost = new THREE.LineSegments(
-        new THREE.EdgesGeometry(ghostBoxGeom),
-        new THREE.LineBasicMaterial({ color: 0x4ee6b8 }),
-      );
-      obsGhost.position.set(pObs.x, 0.72, pObs.z);
-      rt.overlayGroup.add(obsGhost);
-      ghostBoxGeom.dispose();
-
-      // Error connecting vector ribbon + spheres
-      const errRibbon = buildRibbonGeometry(
-        [
-          { x: fx, y: fy },
-          { x: ox, y: oy },
-        ],
-        0.26,
-        0.55,
-        false,
-      );
-      if (errRibbon) {
-        rt.overlayGroup.add(
-          new THREE.Mesh(
-            errRibbon,
-            new THREE.MeshBasicMaterial({
-              color: 0xff6b6b,
-              transparent: true,
-              opacity: 0.95,
-              side: THREE.DoubleSide,
-              depthWrite: false,
-            }),
-          ),
-        );
-      }
-      for (const [pt, col] of [
-        [pPred, 0xffb347],
-        [pObs, 0x4ee6b8],
-      ] as const) {
-        const node = new THREE.Mesh(
-          new THREE.SphereGeometry(0.32, 12, 12),
-          new THREE.MeshBasicMaterial({ color: col }),
-        );
-        node.position.copy(pt);
-        rt.overlayGroup.add(node);
-      }
+    if ((layers.targetPredicted || layers.targetObserved) && forecastEval.computable &&
+        forecastEval.forecastXY && forecastEval.observedXY) {
+      const [fx, fy] = forecastEval.forecastXY, [ox, oy] = forecastEval.observedXY;
+      o.mark("pred-ghost", fx, fy, .72, 0xffb347, 0, true);
+      o.mark("obs-ghost", ox, oy, .72, 0x4ee6b8, 0, true);
+      o.mark("pred-point", fx, fy, .55, 0xffb347, .32);
+      o.mark("obs-point", ox, oy, .55, 0x4ee6b8, .32);
+      o.path("error", [{x:fx, y:fy}, {x:ox, y:oy}], .26, .55, 0xff6b6b, .95);
     }
-
-    // 6. Vehicle Spacing Footprint & Ground-Level Bumper Distance Bridge (red if <1.5m!)
-    const cg = frame?.clearance_geometry;
-    if (layers.bodyClearance && cg?.computable) {
-      const drawOutline = (corners: [number, number][] | null | undefined, color: number, y: number, opacity = 0.72) => {
-        if (!corners || corners.length < 3) return;
-        const pts = [...corners, corners[0]].map(([x, cy]) => apolloToThree(x, cy, y));
-        rt.overlayGroup.add(
-          new THREE.Line(
-            new THREE.BufferGeometry().setFromPoints(pts),
-            new THREE.LineBasicMaterial({ color, transparent: true, opacity }),
-          ),
-        );
-      };
-      drawOutline(cg.ego_corners, 0x7dd3fc, 0.075, 0.65);
-
-      const targetGeom =
-        activeTargetId !== null ? cg.targets[String(activeTargetId)] : Object.values(cg.targets)[0];
-      if (targetGeom?.computable) {
-        const actualDist = targetGeom.actual_m ?? 99;
-        const bridgeColor =
-          actualDist <= 1.5 ? 0xff4d5e : actualDist <= 4.0 ? 0xf59e0b : 0x34d399;
-        drawOutline(targetGeom.target_corners, actualDist <= 1.5 ? 0xff6b7a : 0xfcd34d, 0.075, 0.78);
-        if (targetGeom.actual_line) {
-          const [[ax, ay], [bx, by]] = targetGeom.actual_line;
-          const calRibbon = buildRibbonGeometry(
-            [
-              { x: ax, y: ay },
-              { x: bx, y: by },
-            ],
-            0.22,
-            0.12,
-            false,
-          );
-          if (calRibbon) {
-            rt.overlayGroup.add(
-              new THREE.Mesh(
-                calRibbon,
-                new THREE.MeshBasicMaterial({
-                  color: bridgeColor,
-                  side: THREE.DoubleSide,
-                }),
-              ),
-            );
-          }
-          for (const [ex, ey] of [
-            [ax, ay],
-            [bx, by],
-          ] as const) {
-            const cap = new THREE.Mesh(
-              new THREE.SphereGeometry(0.18, 10, 10),
-              new THREE.MeshBasicMaterial({ color: bridgeColor }),
-            );
-            cap.position.copy(apolloToThree(ex, ey, 0.16));
-            rt.overlayGroup.add(cap);
-          }
-        }
-      }
+    const cg = frame.clearance_geometry;
+    if (!layers.bodyClearance || !cg?.computable || activeTargetId == null) return;
+    const geometry = cg.targets[String(activeTargetId)];
+    const outline = (key: string, poly: [number, number][] | null | undefined, color: number) => {
+      if (!poly?.length) return;
+      o.path(key, [...poly, poly[0]].map(([x,y]) => ({x,y})), .06, .075, color, .8);
+    };
+    outline("ego-outline", cg.ego_corners, 0x7dd3fc);
+    outline("target-outline", geometry?.target_corners, 0xfcd34d);
+    if (geometry?.actual_line && geometry.actual_m != null) {
+      const color = geometry.actual_m <= 1.5 ? 0xff4d5e : geometry.actual_m <= 4 ? 0xf59e0b : 0x34d399;
+      o.path("caliper", geometry.actual_line.map(([x,y]) => ({x,y})), .22, .12, color);
+      geometry.actual_line.forEach(([x,y], i) => o.mark(`end-${i}`, x, y, .16, color, .18));
     }
-  }, [
-    activePrediction,
-    activeTargetId,
-    currentTime,
-    env,
-    forecastEval,
-    frame,
-    layers,
-    selectedModeIdx,
-  ]);
+  }, [activePrediction, activeTargetId, env?.scene_id, forecastEval, frame, layers, sceneId, selectedModeIdx]);
 
-  // Continuous smooth animation / render loop updating dynamic vehicle poses, camera & HUD labels
+  const viewRef = useRef({ frame, env, sceneId, activeTargetId, cameraMode, playing, currentTime });
+  useLayoutEffect(() => {
+    viewRef.current = { frame, env, sceneId, activeTargetId, cameraMode, playing, currentTime };
+    dirty.current = true;
+  }, [frame, env, sceneId, activeTargetId, cameraMode, playing, currentTime]);
+
+  // One render loop reads the parent playback clock; paused frames use raw log poses.
   useEffect(() => {
     let raf = 0;
-    let lastLabelSync = 0;
-
+    let lastMs = 0;
+    const screenPoint = new THREE.Vector3();
     const renderFrame = (nowMs: number) => {
       const rt = runtimeRef.current;
-      if (rt) {
-        const pose = interpolateMotionAt(env, currentTime);
-        const ego = pose?.ego ??
-          (frame?.ego && frame.ego.x != null && frame.ego.y != null && frame.ego.heading != null
-            ? {
-                t_s: currentTime,
-                x: frame.ego.x,
-                y: frame.ego.y,
-                heading: frame.ego.heading,
-                speed_mps: frame.ego.speed_mps,
-                accel_mps2: frame.ego.accel_mps2,
-                throttle: frame.chassis?.throttle ?? null,
-                brake: frame.chassis?.brake ?? null,
-                steering: frame.chassis?.steering ?? null,
-              }
-            : null);
-
-        if (ego) {
+      if (rt && (dirty.current || viewRef.current.playing) && !rt.renderer.getContext().isContextLost()) {
+        dirty.current = false;
+        const {frame, env, sceneId, activeTargetId, cameraMode, playing, currentTime} = viewRef.current;
+        const clock = playing ? playheadRef.current : currentTime;
+        const pose = playing && env?.scene_id === sceneId ? interpolateMotionAt(env, clock) : null;
+        const syncedFrame = frame && (playing ? Math.abs(clock - frame.t_s) <= .55 : Math.abs(clock - frame.t_s) < 1e-5)
+          ? frame : undefined;
+        const raw = syncedFrame?.ego;
+        const ego = pose?.ego ?? (raw && validXY(raw) && raw.heading != null ? {
+          x:raw.x, y:raw.y, heading:raw.heading, brake:syncedFrame?.chassis?.brake ?? null,
+        } : null);
+        const dt = Math.min(.1, Math.max(0, (nowMs-lastMs)/1000));
+        lastMs = nowMs;
+        if (ego && validXY(ego) && Number.isFinite(ego.heading)) {
           rt.egoMesh.visible = true;
           const egoPos = apolloToThree(ego.x, ego.y, 0);
           rt.egoMesh.position.copy(egoPos);
@@ -1516,13 +1244,14 @@ export function PersistentApolloStage({
             );
           }
 
-          if (rig.initializedScene !== sceneId) {
+          if (!playing || rig.initializedScene !== sceneId) {
             rig.target.copy(desiredTarget);
             rig.camPos.copy(desiredCam);
             rig.initializedScene = sceneId;
           } else {
-            rig.target.lerp(desiredTarget, 0.24);
-            rig.camPos.lerp(desiredCam, 0.24);
+            const alpha = 1 - Math.exp(-18 * dt);
+            rig.target.lerp(desiredTarget, alpha);
+            rig.camPos.lerp(desiredCam, alpha);
           }
           rt.camera.position.copy(rig.camPos);
           if (cameraMode === "bev") {
@@ -1537,9 +1266,7 @@ export function PersistentApolloStage({
 
         // Sync dynamic 3D obstacles (pooled, never recreated per frame!)
         const obsList =
-          pose?.obstacles && pose.obstacles.length > 0
-            ? pose.obstacles
-            : (frame?.objects ?? [])
+          pose?.obstacles ?? (syncedFrame?.objects ?? [])
                 .filter(
                   (o): o is typeof o & { x: number; y: number } =>
                     typeof o.x === "number" && typeof o.y === "number",
@@ -1557,6 +1284,7 @@ export function PersistentApolloStage({
 
         const seenIds = new Set<number>();
         for (const obs of obsList) {
+          if (!validXY(obs) || !Number.isFinite(obs.heading) || (ego && Math.hypot(obs.x-ego.x, obs.y-ego.y) > 650)) continue;
           seenIds.add(obs.id);
           let vis = rt.obstaclesMap.get(obs.id);
           if (!vis) {
@@ -1570,30 +1298,32 @@ export function PersistentApolloStage({
           vis.root.rotation.y = obs.heading;
 
           const isPed = obs.type === "PEDESTRIAN";
-          const h = isPed ? 1.72 : obs.length > 6.5 ? 2.45 : 1.48;
-          vis.shadow.scale.set(obs.length, obs.width, 1);
+          const length = Number.isFinite(obs.length) && obs.length > 0 && obs.length < 80 ? obs.length : 4.5;
+          const width = Number.isFinite(obs.width) && obs.width > 0 && obs.width < 16 ? obs.width : 1.95;
+          const h = isPed ? 1.72 : length > 6.5 ? 2.45 : 1.48;
+          vis.shadow.scale.set(length, width, 1);
 
-          vis.body.scale.set(obs.length, h * 0.44, obs.width);
+          vis.body.scale.set(length, h * 0.44, width);
           vis.body.position.y = h * 0.22 + 0.18;
 
           vis.cabin.visible = !isPed;
-          vis.cabin.scale.set(obs.length, h, obs.width);
-          vis.cabin.position.set(-obs.length * 0.06, h * 0.64, 0);
+          vis.cabin.scale.set(length, h, width);
+          vis.cabin.position.set(-length * 0.06, h * 0.64, 0);
 
           vis.roof.visible = !isPed;
-          vis.roof.scale.set(obs.length, h, obs.width);
-          vis.roof.position.set(-obs.length * 0.07, h * 0.85, 0);
+          vis.roof.scale.set(length, h, width);
+          vis.roof.position.set(-length * 0.07, h * 0.85, 0);
 
           vis.headlights.visible = !isPed;
-          vis.headlights.scale.set(1, 1, obs.width);
-          vis.headlights.position.set(obs.length * 0.5, h * 0.34, 0);
+          vis.headlights.scale.set(1, 1, width);
+          vis.headlights.position.set(length * 0.5, h * 0.34, 0);
 
           vis.taillights.visible = !isPed;
-          vis.taillights.scale.set(1, 1, obs.width);
-          vis.taillights.position.set(-obs.length * 0.5, h * 0.36, 0);
+          vis.taillights.scale.set(1, 1, width);
+          vis.taillights.position.set(-length * 0.5, h * 0.36, 0);
 
-          const wxOff = obs.length * 0.3;
-          const wzOff = obs.width * 0.46;
+          const wxOff = length * 0.3;
+          const wzOff = width * 0.46;
           const wheelOffsets: [number, number][] = [
             [-wxOff, -wzOff],
             [-wxOff, wzOff],
@@ -1614,7 +1344,7 @@ export function PersistentApolloStage({
             isSelected ? 0xf7d07a : moving ? 0x8bb8d2 : 0xa7bbc6,
           );
           vis.haloFrame.visible = isSelected;
-          vis.haloFrame.scale.set(obs.length, 1, obs.width);
+          vis.haloFrame.scale.set(length, 1, width);
 
           const speed = obs.speed_mps ?? 0;
           if (speed >= 0.8) {
@@ -1622,8 +1352,8 @@ export function PersistentApolloStage({
             vis.speedShaft.visible = true;
             vis.speedHead.visible = true;
             vis.speedShaft.scale.set(vecLen, 1, 1);
-            vis.speedShaft.position.set(obs.length * 0.5 + vecLen * 0.5 + 0.15, 0.09, 0);
-            vis.speedHead.position.set(obs.length * 0.5 + vecLen + 0.3, 0.09, 0);
+            vis.speedShaft.position.set(length * 0.5 + vecLen * 0.5 + 0.15, 0.09, 0);
+            vis.speedHead.position.set(length * 0.5 + vecLen + 0.3, 0.09, 0);
           } else {
             vis.speedShaft.visible = false;
             vis.speedHead.visible = false;
@@ -1631,307 +1361,54 @@ export function PersistentApolloStage({
         }
 
         rt.obstaclesMap.forEach((vis, id) => {
-          if (!seenIds.has(id)) vis.root.visible = false;
+          if (!seenIds.has(id)) {
+            vis.root.visible = false;
+            if (rt.obstaclesMap.size > Math.max(64, seenIds.size)) {
+              rt.actorsGroup.remove(vis.root);
+              disposeObject3D(vis.root);
+              rt.obstaclesMap.delete(id);
+            }
+          }
         });
 
+        if (!rt.egoMesh.visible && rigRef.current.initializedScene !== sceneId) {
+          const recorded = obsList.find(o => o.id === activeTargetId && validXY(o)) ?? obsList.find(validXY);
+          const mapAnchor = env?.scene_id === sceneId ? env.motion.ego.find(validXY) : undefined;
+          const anchor = recorded ?? mapAnchor;
+          if (anchor) {
+            const pos = apolloToThree(anchor.x, anchor.y, .6);
+            rt.camera.position.set(pos.x-19, 12, pos.z+10);
+            rt.camera.up.set(0, 1, 0);
+            rt.camera.lookAt(pos);
+            rigRef.current.target.copy(pos);
+            rigRef.current.camPos.copy(rt.camera.position);
+            rigRef.current.initializedScene = sceneId;
+          }
+        }
         rt.renderer.render(rt.scene, rt.camera);
 
-        // Project 3D anchor labels at ~20Hz with strict vehicle keep-out + non-overlapping side callouts!
-        if (nowMs - lastLabelSync > 50) {
-          lastLabelSync = nowMs;
-          const { width, height } = rt.size;
-          const padTop = activeScreen === "report" ? 38 : 74;
-          const padBottom = activeScreen === "report" ? 16 : 96;
-
-          const projectRaw = (world: THREE.Vector3) => {
-            const p = world.clone().project(rt.camera);
-            if (p.z < -1 || p.z > 1) return null;
-            return {
-              sx: (p.x * 0.5 + 0.5) * width,
-              sy: (-p.y * 0.5 + 0.5) * height,
-            };
-          };
-
-          const projectPoint = (world: THREE.Vector3) => {
-            const pt = projectRaw(world);
-            if (!pt) return null;
-            if (pt.sx < 14 || pt.sx > width - 14 || pt.sy < 24 || pt.sy > height - 18) return null;
-            return pt;
-          };
-
-          // Build strict 2D screen keep-out rectangles around Ego & all visible vehicles so labels NEVER cover cars!
-          type ScreenBox = { x1: number; y1: number; x2: number; y2: number };
-          const keepOutRects: ScreenBox[] = [];
-          const addVehicleKeepOut = (
-            cx: number,
-            cy: number,
-            heading: number,
-            len: number,
-            wid: number,
-            hTop: number,
-            padPx: number,
-          ) => {
-            const cos = Math.cos(heading);
-            const sin = Math.sin(heading);
-            const hl = len * 0.5;
-            const hw = wid * 0.5;
-            let minX = Infinity;
-            let maxX = -Infinity;
-            let minY = Infinity;
-            let maxY = -Infinity;
-            for (const lx of [-hl, hl]) {
-              for (const ly of [-hw, hw]) {
-                const wx = cx + lx * cos - ly * sin;
-                const wy = cy + lx * sin + ly * cos;
-                for (const wz of [0, hTop]) {
-                  const pt = projectRaw(apolloToThree(wx, wy, wz));
-                  if (!pt) continue;
-                  minX = Math.min(minX, pt.sx);
-                  maxX = Math.max(maxX, pt.sx);
-                  minY = Math.min(minY, pt.sy);
-                  maxY = Math.max(maxY, pt.sy);
-                }
-              }
-            }
-            if (Number.isFinite(minX) && maxX > 0 && minX < width && maxY > 0 && minY < height) {
-              keepOutRects.push({
-                x1: minX - padPx,
-                y1: minY - padPx,
-                x2: maxX + padPx,
-                y2: maxY + padPx,
-              });
-            }
-          };
-
-          const egoRef = ego;
-          if (egoRef) {
-            const egoMidX = egoRef.x + Math.cos(egoRef.heading) * 1.35;
-            const egoMidY = egoRef.y + Math.sin(egoRef.heading) * 1.35;
-            addVehicleKeepOut(egoMidX, egoMidY, egoRef.heading, 4.9, 2.2, 1.55, 18);
-          }
-
-          const sortedObs = obsList
-            .slice()
-            .sort((a, b) => {
-              if (a.id === activeTargetId) return -1;
-              if (b.id === activeTargetId) return 1;
-              const da = egoRef ? Math.hypot(a.x - egoRef.x, a.y - egoRef.y) : 0;
-              const db = egoRef ? Math.hypot(b.x - egoRef.x, b.y - egoRef.y) : 0;
-              return da - db;
-            })
-            .slice(0, activeScreen === "report" ? 2 : 5);
-
-          for (const obs of sortedObs) {
-            addVehicleKeepOut(obs.x, obs.y, obs.heading, obs.length, obs.width, 1.6, 16);
-          }
-
-          const candidates: ProjectedLabel[] = [];
-
-          for (const obs of sortedObs) {
-            const anchor = projectPoint(apolloToThree(obs.x, obs.y, 1.15));
-            if (!anchor) continue;
-            const dec = frame?.planning?.decisions.find(
-              (d) => String(d.id) === String(obs.id) || d.object_name === String(obs.id),
-            );
-            const speedText =
-              obs.speed_mps != null && obs.speed_mps >= 0.15
-                ? `${obs.speed_mps.toFixed(1)} m/s`
-                : "静止";
-            const primary = `#${obs.id} · ${speedText}`;
-            const secondary = decisionLabelZh(dec?.type || dec?.action);
-            const boxW = Math.min(200, Math.max(108, primary.length * 8 + (secondary ? secondary.length * 11 + 16 : 0) + 20));
-            const boxH = 30;
-            const preferRight = anchor.sx + 78 + boxW < width - 14;
-            const side: "left" | "right" = preferRight ? "right" : "left";
-            const initX = side === "right" ? anchor.sx + 78 : anchor.sx - 78 - boxW;
-            const initY = anchor.sy - boxH * 0.5;
-            candidates.push({
-              key: `obs-${obs.id}`,
-              anchorX: anchor.sx,
-              anchorY: anchor.sy,
-              x: initX,
-              y: initY,
-              boxW,
-              boxH,
-              side,
-              kind: "obstacle",
-              obstacleId: obs.id,
-              selected: obs.id === activeTargetId,
-              primary,
-              secondary,
-              tone: obs.id === activeTargetId ? "amber" : "cyan",
-            });
-          }
-
-          if (
-            (layers.targetPredicted || layers.targetObserved) &&
-            forecastEval.computable &&
-            forecastEval.forecastXY &&
-            forecastEval.observedXY &&
-            forecastEval.errorM != null
-          ) {
-            const mx = (forecastEval.forecastXY[0] + forecastEval.observedXY[0]) * 0.5;
-            const my = (forecastEval.forecastXY[1] + forecastEval.observedXY[1]) * 0.5;
-            const mid = projectPoint(apolloToThree(mx, my, 0.9));
-            if (mid) {
-              const primary = `+${forecastHorizonS.toFixed(1)}s 预测偏差 ${forecastEval.errorM.toFixed(2)} m`;
-              const boxW = 158;
-              const boxH = 38;
-              const preferLeft = mid.sx - 76 - boxW > 14;
-              const side: "left" | "right" = preferLeft ? "left" : "right";
-              candidates.push({
-                key: "forecast-error",
-                anchorX: mid.sx,
-                anchorY: mid.sy,
-                x: side === "left" ? mid.sx - 76 - boxW : mid.sx + 76,
-                y: mid.sy - boxH * 0.5,
-                boxW,
-                boxH,
-                side,
-                kind: "error",
-                primary,
-                secondary: "橙线预测 vs 绿线实际",
-                tone: "coral",
-              });
+        const tag = tagRef.current;
+        if (tag) {
+          const actor = activeTargetId == null ? null : rt.obstaclesMap.get(activeTargetId);
+          tag.hidden = true;
+          if (actor?.root.visible) {
+            screenPoint.copy(actor.root.position);
+            screenPoint.y += actor.roof.position.y + .8;
+            screenPoint.project(rt.camera);
+            if (Math.abs(screenPoint.x) < .96 && Math.abs(screenPoint.y) < .96 && Math.abs(screenPoint.z) <= 1) {
+              const x = (1 + screenPoint.x) * .5 * rt.size.width;
+              const y = (1 - screenPoint.y) * .5 * rt.size.height;
+              tag.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -100%)`;
+              tag.hidden = false;
             }
           }
-
-          const cg = frame?.clearance_geometry;
-          const targetCg =
-            cg?.computable && activeTargetId !== null
-              ? cg.targets[String(activeTargetId)]
-              : undefined;
-          if (
-            activeScreen !== "report" &&
-            layers.bodyClearance &&
-            targetCg?.computable &&
-            targetCg.actual_line &&
-            targetCg.actual_m != null
-          ) {
-            const [[ax, ay], [bx, by]] = targetCg.actual_line;
-            const mid = projectPoint(apolloToThree((ax + bx) * 0.5, (ay + by) * 0.5, 0.45));
-            if (mid) {
-              const closeDanger = targetCg.actual_m <= 1.0;
-              const primary = closeDanger
-                ? `两车实测车距 ${targetCg.actual_m.toFixed(2)} m · 极近`
-                : `两车实测车距 ${targetCg.actual_m.toFixed(2)} m`;
-              const secondary =
-                targetCg.planned_m != null
-                  ? `规划预期车距 ${targetCg.planned_m.toFixed(2)} m`
-                  : undefined;
-              const boxW = closeDanger ? 172 : 148;
-              const boxH = secondary ? 44 : 30;
-              const preferLeft = mid.sx - 84 - boxW > 14;
-              const side: "left" | "right" = preferLeft ? "left" : "right";
-              candidates.push({
-                key: "clearance-caliper",
-                anchorX: mid.sx,
-                anchorY: mid.sy,
-                x: side === "left" ? mid.sx - 84 - boxW : mid.sx + 84,
-                y: mid.sy - boxH * 0.5,
-                boxW,
-                boxH,
-                side,
-                kind: "clearance",
-                primary,
-                secondary,
-                tone: closeDanger ? "coral" : "emerald",
-              });
-            }
-          }
-
-          // Iterative 2D collision avoidance: push labels strictly outside ALL vehicle keep-out boxes AND away from each other!
-          const clampLabel = (lbl: ProjectedLabel) => {
-            lbl.x = Math.max(12, Math.min(width - lbl.boxW - 12, lbl.x));
-            lbl.y = Math.max(padTop, Math.min(height - padBottom - lbl.boxH, lbl.y));
-          };
-          candidates.forEach(clampLabel);
-
-          for (let iter = 0; iter < 14; iter += 1) {
-            let moved = false;
-            // 1. Repel from every vehicle keep-out box (horizontally first to stay cleanly beside the road!)
-            for (const lbl of candidates) {
-              for (const box of keepOutRects) {
-                const ox = Math.min(lbl.x + lbl.boxW, box.x2) - Math.max(lbl.x, box.x1);
-                const oy = Math.min(lbl.y + lbl.boxH, box.y2) - Math.max(lbl.y, box.y1);
-                if (ox > 0 && oy > 0) {
-                  moved = true;
-                  const boxMidX = (box.x1 + box.x2) * 0.5;
-                  const lblMidX = lbl.x + lbl.boxW * 0.5;
-                  const pushRight = lblMidX >= boxMidX;
-                  const nextXRight = box.x2 + 12;
-                  const nextXLeft = box.x1 - lbl.boxW - 12;
-                  if (pushRight && nextXRight + lbl.boxW <= width - 12) {
-                    lbl.x = nextXRight;
-                    lbl.side = "right";
-                  } else if (!pushRight && nextXLeft >= 12) {
-                    lbl.x = nextXLeft;
-                    lbl.side = "left";
-                  } else if (nextXRight + lbl.boxW <= width - 12) {
-                    lbl.x = nextXRight;
-                    lbl.side = "right";
-                  } else if (nextXLeft >= 12) {
-                    lbl.x = nextXLeft;
-                    lbl.side = "left";
-                  } else {
-                    lbl.y += lbl.y < box.y1 ? -(oy + 8) : oy + 8;
-                  }
-                  clampLabel(lbl);
-                }
-              }
-            }
-            // 2. Repel overlapping labels from each other vertically with 10px breathing gap
-            for (let i = 0; i < candidates.length; i += 1) {
-              for (let j = i + 1; j < candidates.length; j += 1) {
-                const a = candidates[i];
-                const b = candidates[j];
-                const ox = Math.min(a.x + a.boxW + 8, b.x + b.boxW + 8) - Math.max(a.x, b.x);
-                const oy = Math.min(a.y + a.boxH + 8, b.y + b.boxH + 8) - Math.max(a.y, b.y);
-                if (ox > 0 && oy > 0) {
-                  moved = true;
-                  const shift = oy * 0.55 + 2;
-                  if (a.y <= b.y) {
-                    a.y -= shift;
-                    b.y += shift;
-                  } else {
-                    a.y += shift;
-                    b.y -= shift;
-                  }
-                  clampLabel(a);
-                  clampLabel(b);
-                }
-              }
-            }
-            if (!moved) break;
-          }
-
-          // Re-derive final attachment side relative to anchor for crisp leader line geometry
-          for (const lbl of candidates) {
-            const cx = lbl.x + lbl.boxW * 0.5;
-            lbl.side = cx >= lbl.anchorX ? "right" : "left";
-          }
-
-          setLabels(candidates);
         }
       }
-      raf = window.requestAnimationFrame(renderFrame);
+      raf = requestAnimationFrame(renderFrame);
     };
-
-    raf = window.requestAnimationFrame(renderFrame);
-    return () => window.cancelAnimationFrame(raf);
-  }, [
-    activePrediction,
-    activeScreen,
-    activeTargetId,
-    cameraMode,
-    currentTime,
-    env,
-    forecastEval,
-    forecastHorizonS,
-    frame,
-    layers,
-    sceneId,
-  ]);
+    raf = requestAnimationFrame(renderFrame);
+    return () => cancelAnimationFrame(raf);
+  }, [playheadRef]);
 
   // Pointer interaction: Orbit, Pan, Wheel Zoom, and Raycast Click-to-Select Target
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1956,6 +1433,7 @@ export function PersistentApolloStage({
     const dy = e.clientY - drag.startY;
     if (Math.hypot(dx, dy) > 4) drag.moved = true;
     if (!drag.moved) return;
+    dirty.current = true;
 
     if (drag.mode === "orbit") {
       rigRef.current.yawOffset = drag.yaw0 - dx * 0.0065;
@@ -2000,6 +1478,7 @@ export function PersistentApolloStage({
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.stopPropagation();
+    dirty.current = true;
     const factor = e.deltaY > 0 ? 1.1 : 1 / 1.1;
     rigRef.current.distance = Math.max(10, Math.min(150, rigRef.current.distance * factor));
   };
@@ -2010,17 +1489,15 @@ export function PersistentApolloStage({
     (activePrediction && "pred_seq" in activePrediction ? activePrediction.pred_seq : null);
   const modeCount = activePrediction?.modes.length ?? 0;
   const visibleObstacleIds = useMemo(() => {
-    const ids = new Set<number>();
-    frame?.objects.forEach((o) => ids.add(o.id));
-    if (!ids.size && env?.motion.obstacles) {
-      Object.keys(env.motion.obstacles).forEach((k) => {
-        const n = Number(k);
-        if (Number.isFinite(n)) ids.add(n);
-      });
-    }
-    return Array.from(ids).sort((a, b) => a - b);
+    const ids = new Set<number>(Object.keys(env?.motion.obstacles ?? {}).map(Number));
+    frame?.objects.forEach(o => ids.add(o.id));
+    return [...ids].filter(Number.isFinite).sort((a, b) => a-b);
   }, [env?.motion.obstacles, frame?.objects]);
-
+  const target = frame?.objects.find(o => o.id === activeTargetId);
+  const decision = activeTargetId == null ? undefined : frame?.planning?.decisions.find(
+    d => String(d.id) === String(activeTargetId) || d.object_name === String(activeTargetId));
+  const clearance = activeTargetId == null ? undefined : frame?.clearance_geometry?.targets[String(activeTargetId)];
+  const metres = (v: N | undefined) => v == null ? "—" : `${v.toFixed(2)} m`;
   return (
     <div ref={parkingRef} style={{ display: "none" }} aria-hidden="true">
       <div
@@ -2049,7 +1526,7 @@ export function PersistentApolloStage({
           </div>
         )}
 
-        {!webglError && (!env || env.scene_id !== sceneId || !frame || renderedSceneId !== sceneId) && (
+        {!webglError && (!env || env.scene_id !== sceneId || renderedSceneId !== sceneId) && (
           <div className="apollo-3d-loading" role="status" aria-live="polite">
             <Loader2 size={26} className="spin" aria-hidden="true" />
             <strong>正在加载三维场景与道路数据…</strong>
@@ -2057,69 +1534,9 @@ export function PersistentApolloStage({
           </div>
         )}
 
-        {/* SVG Hairline Leader Lines connecting 3D anchors to side-offset callouts (zero vehicle occlusion!) */}
-        <svg className="apollo-3d-leaders" aria-hidden="true">
-          {labels.map((lbl) => {
-            const stroke =
-              lbl.tone === "coral"
-                ? "#ff6b7a"
-                : lbl.tone === "amber" || lbl.tone === "lime"
-                  ? "#f7c948"
-                  : lbl.tone === "emerald"
-                    ? "#34d399"
-                    : "#67e8f9";
-            const edgeX = lbl.side === "right" ? lbl.x : lbl.x + lbl.boxW;
-            const midY = lbl.y + lbl.boxH * 0.5;
-            const elbowX = lbl.side === "right" ? edgeX - 14 : edgeX + 14;
-            return (
-              <g key={`lead-${lbl.key}`}>
-                <polyline
-                  points={`${lbl.anchorX.toFixed(1)},${lbl.anchorY.toFixed(1)} ${elbowX.toFixed(1)},${midY.toFixed(1)} ${edgeX.toFixed(1)},${midY.toFixed(1)}`}
-                  fill="none"
-                  stroke={stroke}
-                  strokeWidth={1.35}
-                  strokeOpacity={0.85}
-                />
-                <circle
-                  cx={lbl.anchorX}
-                  cy={lbl.anchorY}
-                  r={3.4}
-                  fill={stroke}
-                  stroke="#08131a"
-                  strokeWidth={1.2}
-                />
-              </g>
-            );
-          })}
-        </svg>
-
-        {/* Projected 3D Non-Overlapping Side-Offset Callouts */}
-        <div className="apollo-3d-labels">
-          {labels.map((lbl) =>
-            lbl.kind === "obstacle" ? (
-              <button
-                key={lbl.key}
-                type="button"
-                className={`apollo-3d-tag apollo-3d-tag--side apollo-3d-tag--${lbl.tone ?? "cyan"} ${lbl.selected ? "is-selected" : ""}`}
-                style={{ left: `${lbl.x}px`, top: `${lbl.y}px` }}
-                onClick={() => lbl.obstacleId != null && onSelectTarget(lbl.obstacleId)}
-              >
-                <strong>{lbl.primary}</strong>
-                {lbl.secondary && <em>{lbl.secondary}</em>}
-              </button>
-            ) : (
-              <div
-                key={lbl.key}
-                className={`apollo-3d-callout apollo-3d-callout--side apollo-3d-callout--${lbl.tone ?? "coral"}`}
-                style={{ left: `${lbl.x}px`, top: `${lbl.y}px` }}
-              >
-                <strong>{lbl.primary}</strong>
-                {lbl.secondary && <small>{lbl.secondary}</small>}
-              </div>
-            ),
-          )}
-        </div>
-
+        <span ref={tagRef} hidden className="apollo-focus-id" aria-hidden="true">
+          #{activeTargetId}
+        </span>
         {/* Top-left Environment, Legend & Camera Toolbar */}
         <div className="apollo-3d-hud-top">
           <div className="apollo-3d-hud-left-stack">
@@ -2210,16 +1627,16 @@ export function PersistentApolloStage({
         </div>
 
         {/* Bottom-left Explanatory Forecast & Clearance Strip (on live & diagnosis screens) */}
-        {!compact && (visibleObstacleIds.length > 0 || activeTargetId !== null) && (
+        {!compact && (
           <div className="apollo-3d-hud-bottom">
-            {visibleObstacleIds.length > 0 && (
-              <div
+            <div
                 className="apollo-3d-actor-strip"
                 role="group"
                 aria-label="三维场景目标点选"
                 data-testid="apollo-3d-actor-strip"
               >
-                <span>三维目标：</span>
+                <span>三维目标</span>
+                {!visibleObstacleIds.length && <span>暂无记录</span>}
                 {visibleObstacleIds.map((oid) => (
                   <button
                     key={oid}
@@ -2232,24 +1649,23 @@ export function PersistentApolloStage({
                   </button>
                 ))}
               </div>
-            )}
-            {activeTargetId !== null && (
               <div className="apollo-3d-hud-card" data-testid="apollo-3d-pin-hud">
                 <div className="apollo-3d-hud-row">
                 <span className="apollo-3d-target-pill">
                   <Navigation size={11} aria-hidden="true" />
-                  目标 #{activeTargetId}
+                  {frame ? `目标 ${activeTargetId == null ? "—" : "#"+activeTargetId}` : "读取该帧…"}
                 </span>
                 <button
                   type="button"
                   className={`apollo-3d-pin-btn ${pinnedPrediction ? "is-pinned" : ""}`}
+                  title={pinnedPrediction ? `固定于 ${fmt(pinnedPrediction.issuedTimeS, 2)} s，点击取消固定` : "固定当前预测版本"}
                   onClick={onTogglePinPrediction}
                   disabled={!activePrediction}
                 >
                   {pinnedPrediction ? (
                     <>
                       <PinOff size={11} aria-hidden="true" />
-                      已固定预测 #{pinnedPrediction.seq ?? "—"} ({fmt(pinnedPrediction.issuedTimeS, 2)}s)
+                      已固定预测 #{pinnedPrediction.seq ?? "—"}
                     </>
                   ) : (
                     <>
@@ -2270,50 +1686,30 @@ export function PersistentApolloStage({
                     onChange={(e) => onChangeForecastHorizon(Number(e.target.value))}
                   />
                 </label>
-                {modeCount > 1 && (
                   <select
+                    disabled={modeCount < 2}
                     aria-label="预测候选轨迹选择"
                     className="apollo-3d-mode-select"
-                    value={Math.min(selectedModeIdx, modeCount - 1)}
+                    value={Math.max(0, Math.min(selectedModeIdx, modeCount - 1))}
                     onChange={(e) => onSelectModeIdx(Number(e.target.value))}
                   >
+                    {!modeCount && <option value={0}>无候选</option>}
                     {activePrediction?.modes.map((m, i) => (
                       <option key={i} value={i}>
                         候选 {i + 1} ({fmt((m.probability ?? 0) * 100, 0)}%)
                       </option>
                     ))}
                   </select>
-                )}
               </div>
               <div className="apollo-3d-hud-metrics">
-                {forecastEval.computable && forecastEval.errorM != null ? (
-                  <>
-                    <span>
-                      <strong>+{forecastHorizonS.toFixed(1)}s 预测误差：{forecastEval.errorM.toFixed(2)} m</strong>
-                    </span>
-                    <span>
-                      观测时刻：{fmt(forecastEval.observationTimeS, 2)} s
-                      <em className="apollo-3d-posthoc-tag">
-                        <Eye size={10} aria-hidden="true" />
-                        事后观测对照
-                      </em>
-                    </span>
-                  </>
-                ) : (
-                  <span className="apollo-3d-na">
-                    预测对比不可计算：{forecastEval.reason ?? "暂无覆盖"}
-                  </span>
-                )}
-                {frame?.clearance_geometry && (
-                  <span>
-                    {frame.clearance_geometry.targets[String(activeTargetId)]?.computable
-                      ? `两车实测车距：${fmt(frame.clearance_geometry.targets[String(activeTargetId)]?.actual_m, 2)} m`
-                      : `车距暂不可算：${frame.clearance_geometry.targets[String(activeTargetId)]?.reason ?? frame.clearance_geometry.reason ?? "缺车体尺寸"}`}
-                  </span>
-                  )}
-                </div>
+                <span>目标速度 <b>{target?.speed_mps == null ? "—" : `${(target.speed_mps*3.6).toFixed(1)} km/h`}</b></span>
+                <span title={decision?.type ?? undefined}>规划决策 <b>{decisionLabelZh(decision?.type || decision?.action) ?? "—"}</b></span>
+                <span title={clearance?.reason ?? frame?.clearance_geometry?.reason ?? undefined}>实测车距 <b>{metres(clearance?.actual_m)}</b></span>
+                <span>规划车距 <b>{metres(clearance?.planned_m)}</b></span>
+                <span title={forecastEval.reason ?? "预测位置与未来同目标实测位置的中心距离"}>预测误差 <b>{metres(forecastEval.errorM)}</b></span>
+                <span>事后观测 <b>{forecastEval.observationTimeS == null ? "—" : `${fmt(forecastEval.observationTimeS, 2)} s`}</b></span>
               </div>
-            )}
+            </div>
           </div>
         )}
       </div>

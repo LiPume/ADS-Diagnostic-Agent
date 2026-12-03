@@ -5,8 +5,6 @@ import {
   Check,
   CheckCircle2,
   Cpu,
-  Eye,
-  EyeOff,
   FolderOpen,
   KeyRound,
   Loader2,
@@ -92,7 +90,6 @@ export function ModelSettingsModal({
   const [model, setModel] = useState("");
   const [timeoutS, setTimeoutS] = useState("60");
   const [maxTokens, setMaxTokens] = useState("2048");
-  const [showKey, setShowKey] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -128,7 +125,7 @@ export function ModelSettingsModal({
   function syncSysDraft(s: SystemSettings) {
     setSysDraft({
       pred_error_threshold_m: String(s.pred_error_threshold_m),
-      control_speed_diff_mps: String(s.control_speed_diff_mps),
+      control_speed_diff_kmh: String(Number((s.control_speed_diff_mps * 3.6).toFixed(8))),
       max_agent_steps: String(s.max_agent_steps),
       default_ego_length_m: s.default_ego_length_m != null ? String(s.default_ego_length_m) : "",
       default_ego_width_m: s.default_ego_width_m != null ? String(s.default_ego_width_m) : "",
@@ -145,7 +142,6 @@ export function ModelSettingsModal({
     setModel(p.model);
     setTimeoutS(String(p.timeout_s));
     setMaxTokens(String(p.max_tokens));
-    setShowKey(false);
   }
 
   function resetNewForm() {
@@ -156,7 +152,6 @@ export function ModelSettingsModal({
     setModel("");
     setTimeoutS("60");
     setMaxTokens("2048");
-    setShowKey(false);
     setFeedback(null);
   }
 
@@ -213,7 +208,7 @@ export function ModelSettingsModal({
     }
   }
 
-  async function handleTestConnection(targetProfileId?: string) {
+  async function handleTestConnection(targetProfileId?: string, capability: "connection" | "function_calling" = "connection") {
     setTesting(true);
     setFeedback(null);
     try {
@@ -227,6 +222,7 @@ export function ModelSettingsModal({
             model: model.trim() || undefined,
             timeout_s: Math.min(60, Number(timeoutS) || 20),
           };
+      body.capability = capability;
       const res = await request<ModelTestResult>("model-config/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -295,7 +291,7 @@ export function ModelSettingsModal({
     try {
       const body: Record<string, unknown> = {
         pred_error_threshold_m: Number(sysDraft.pred_error_threshold_m),
-        control_speed_diff_mps: Number(sysDraft.control_speed_diff_mps),
+        control_speed_diff_mps: Number(sysDraft.control_speed_diff_kmh) / 3.6,
         max_agent_steps: Number(sysDraft.max_agent_steps),
         default_ego_length_m: sysDraft.default_ego_length_m.trim()
           ? Number(sysDraft.default_ego_length_m)
@@ -336,7 +332,7 @@ export function ModelSettingsModal({
             <ShieldCheck size={14} aria-hidden="true" />
             {snapshot?.credential_backend === "macos_keychain"
               ? "密钥存储于本机 macOS 钥匙串，仅本机后端发起调用"
-              : "密钥存储于本机受保护凭据文件（0600），不上传第三方服务器"}
+              : "密钥存储于本机受保护凭据文件（0600），由本机后端向配置的服务认证"}
           </p>
         </div>
         <button type="button" className="dg-icon-close" onClick={() => dialogRef.current?.close()}>
@@ -371,6 +367,7 @@ export function ModelSettingsModal({
       </div>
 
       <div className="dg-settings-dialog__body">
+        <div className="dg-feedback-slot">
         {feedback && (
           <div className={`dg-banner dg-banner--${feedback.tone}`} role="status">
             {feedback.tone === "ok" ? (
@@ -383,6 +380,8 @@ export function ModelSettingsModal({
             <span>{feedback.text}</span>
           </div>
         )}
+
+        </div>
 
         {tab === "model" && (
           <div className="dg-model-grid">
@@ -511,7 +510,7 @@ export function ModelSettingsModal({
                 <span>API Key</span>
                 <div className="dg-key-input">
                   <input
-                    type={showKey ? "text" : "password"}
+                    type="password"
                     required={!editingId}
                     autoComplete="off"
                     placeholder={
@@ -522,13 +521,7 @@ export function ModelSettingsModal({
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
                   />
-                  <button
-                    type="button"
-                    aria-label={showKey ? "隐藏 API Key" : "显示 API Key"}
-                    onClick={() => setShowKey((v) => !v)}
-                  >
-                    {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
+
                 </div>
               </label>
 
@@ -569,6 +562,7 @@ export function ModelSettingsModal({
                 </div>
               </details>
 
+              <p className="dg-scene-asset-box__hint">智能体诊断会向此服务发送所选时间窗的日志观测、证据和工具结果。</p>
               <div className="dg-form-actions">
                 <button type="submit" className="dg-btn-primary" disabled={busy || testing}>
                   {busy ? <Loader2 size={15} className="spin" /> : null}
@@ -582,6 +576,10 @@ export function ModelSettingsModal({
                 >
                   {testing ? <Loader2 size={15} className="spin" /> : null}
                   测试连接
+                </button>
+                <button type="button" className="dg-btn-secondary" disabled={busy || testing}
+                  onClick={() => void handleTestConnection(undefined, "function_calling")}>
+                  测试工具调用
                 </button>
               </div>
             </form>
@@ -603,11 +601,11 @@ export function ModelSettingsModal({
               </div>
               <div className="dg-kpi-card">
                 <span>累计输入 Token</span>
-                <strong>{(usage?.totals.prompt_tokens ?? 0).toLocaleString()}</strong>
+                <strong>{usage?.totals.prompt_tokens?.toLocaleString() ?? "未返回"}</strong>
               </div>
               <div className="dg-kpi-card">
                 <span>累计输出 Token</span>
-                <strong>{(usage?.totals.completion_tokens ?? 0).toLocaleString()}</strong>
+                <strong>{usage?.totals.completion_tokens?.toLocaleString() ?? "未返回"}</strong>
               </div>
             </div>
 
@@ -636,7 +634,7 @@ export function ModelSettingsModal({
                       <tr key={r.id}>
                         <td>{new Date(r.created_at).toLocaleString()}</td>
                         <td>{r.model}</td>
-                        <td>{r.purpose === "connection_test" ? "连接测试" : "智能体诊断"}</td>
+                        <td>{r.purpose === "connection_test" ? "连接测试" : r.purpose === "function_calling_test" ? "工具调用测试" : "智能体诊断"}</td>
                         <td>{r.prompt_tokens != null ? r.prompt_tokens.toLocaleString() : "—"}</td>
                         <td>{r.completion_tokens != null ? r.completion_tokens.toLocaleString() : "—"}</td>
                         <td>{r.latency_ms} ms</td>
@@ -671,14 +669,14 @@ export function ModelSettingsModal({
                   />
                 </label>
                 <label className="dg-field">
-                  <span>控制速度差阈值（m/s）</span>
+                  <span>控制速度差阈值（km/h）</span>
                   <input
                     type="number"
-                    step="0.1"
-                    min={0.2}
-                    max={20}
-                    value={sysDraft.control_speed_diff_mps ?? "1"}
-                    onChange={(e) => setSysDraft((d) => ({ ...d, control_speed_diff_mps: e.target.value }))}
+                    step="any"
+                    min={0.72}
+                    max={72}
+                    value={sysDraft.control_speed_diff_kmh ?? "3.6"}
+                    onChange={(e) => setSysDraft((d) => ({ ...d, control_speed_diff_kmh: e.target.value }))}
                   />
                 </label>
                 <label className="dg-field">

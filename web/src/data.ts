@@ -65,9 +65,9 @@ export type UsageSummary = {
     total_calls: number;
     success_calls: number;
     failed_calls: number;
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
+    prompt_tokens: N;
+    completion_tokens: N;
+    total_tokens: N;
   };
   records: UsageRecord[];
 };
@@ -218,6 +218,7 @@ export type DownstreamChain = {
   prediction_seq: N;
   prediction_t_s: number;
   directly_consumed: boolean;
+  ambiguous?: boolean;
   planning_consumers: DownstreamPlanningConsumer[];
   nearest_consumed?: {
     prediction_seq: N;
@@ -303,6 +304,7 @@ export type ReceiptLink = {
 };
 
 export type Frame = {
+  adjacent_frames?: { topic: string; prev_s: N; next_s: N };
   t_s: number;
   ego: Ego | null;
   trail: Point[];
@@ -521,6 +523,7 @@ export type StlRuleResult = {
   formula: string;
   kind: string;
   status: string;
+  verdict?: "PASS" | "FAIL" | "UNKNOWN" | "NOT_APPLICABLE";
   applicable: boolean;
   reason?: string | null;
   violated: boolean | null;
@@ -528,6 +531,14 @@ export type StlRuleResult = {
   first_violation_t_s: N;
   first_violation_ns?: string | null;
 };
+
+export function stlVerdict(rule: Pick<StlRuleResult, "verdict" | "applicable" | "violated">) {
+  if (rule.verdict) return rule.verdict;
+  if (rule.applicable === false) return "NOT_APPLICABLE";
+  if (rule.violated === true) return "FAIL";
+  if (rule.violated === false) return "PASS";
+  return "UNKNOWN";
+}
 
 export type StlMonitorResult = {
   engine: string;
@@ -609,9 +620,9 @@ export type AgentDiagnosisResult = {
   }[];
   usage: {
     calls: number;
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
+    prompt_tokens: N;
+    completion_tokens: N;
+    total_tokens: N;
     total_latency_ms: number;
   };
 };
@@ -760,11 +771,8 @@ export function useJob<T>() {
     controller.active?.abort();
     if (!job) return;
     try {
-      setJob(
-        await request<Job<T>>("jobs/" + encodeURIComponent(job.jobId), {
-          method: "DELETE",
-        }),
-      );
+      const cancelled = await request<Job<T>>("jobs/" + encodeURIComponent(job.jobId), { method: "DELETE" });
+      setJob((current) => current?.jobId === job.jobId ? cancelled : current);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -817,7 +825,7 @@ export function useResource<T>(path: string | null, revision = 0) {
     if (!path) return;
     const abort = new AbortController();
     request<T>(path, { signal: abort.signal }).then(
-      (value) => setState({ path, value }),
+      (value) => { if (!abort.signal.aborted) setState({ path, value }); },
       (e) =>
         !abort.signal.aborted &&
         setState({ path, error: e instanceof Error ? e.message : String(e) }),
@@ -838,6 +846,21 @@ export function useDialog(
     if (!open && dialog.open) dialog.close();
   }, [open, ref]);
 }
+
+export const speedKmh = (speedMps: N | undefined): N =>
+  typeof speedMps === "number" && Number.isFinite(speedMps) ? speedMps * 3.6 : null;
+
+export const formatSpeed = (speedMps: N | undefined) => fmt(speedKmh(speedMps), 1, " km/h");
+
+// Evidence also contains routine actions, receipt gaps and successful tool observations.
+const anomalySources = new Set([
+  "prediction_static_motion", "prediction_moving_empty", "prediction_probability", "prediction_error",
+  "prediction_status", "prediction_output_integrity", "prediction_timeliness",
+  "planning_status", "planning_estop", "planning_empty_trajectory", "planning_accel_bounds",
+  "planning_time_order", "planning_stop_near_violation", "missing_input",
+  "control_actuation", "control_tracking", "control_lateral_error", "live_stl_violation",
+]);
+export const isAnomaly = (event: Event) => anomalySources.has(event.source);
 
 export const fmt = (v: N | undefined, digits = 2, unit = "") =>
   typeof v === "number" && Number.isFinite(v)
@@ -1025,7 +1048,7 @@ export function interpolateMotionAt(
     const idx = binarySearchTrack(egoTrack, tS);
     const a = egoTrack[idx];
     const b = egoTrack[Math.min(idx + 1, egoTrack.length - 1)];
-    if (Math.abs(tS - a.t_s) <= 0.55) {
+    if (tS >= a.t_s && tS - a.t_s <= 0.55) {
       const gap = b.t_s - a.t_s;
       if (gap > 1e-4 && gap <= 0.55 && tS >= a.t_s && tS <= b.t_s) {
         const u = (tS - a.t_s) / gap;
@@ -1063,11 +1086,11 @@ export function interpolateMotionAt(
   for (const obs of Object.values(env.motion.obstacles)) {
     const tr = obs.track;
     if (!tr.length) continue;
-    if (tS < tr[0].t_s - 0.15 || tS > tr[tr.length - 1].t_s + 0.25) continue;
+    if (tS < tr[0].t_s || tS > tr[tr.length - 1].t_s + 0.25) continue;
     const idx = binarySearchTrack(tr, tS);
     const a = tr[idx];
     const b = tr[Math.min(idx + 1, tr.length - 1)];
-    if (Math.abs(tS - a.t_s) > 0.45 && Math.abs(tS - b.t_s) > 0.45) continue;
+    if (tS - a.t_s > 0.5) continue;
     const gap = b.t_s - a.t_s;
     let x = a.x;
     let y = a.y;

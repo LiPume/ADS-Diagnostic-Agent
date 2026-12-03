@@ -8,7 +8,9 @@ import {
 import {
   fmt,
   type DownstreamChain,
-  type Evidence,
+  formatSpeed,
+  isAnomaly,
+  type Event,
   type Frame,
   type N,
   type PinnedPrediction,
@@ -61,6 +63,7 @@ export function EvidenceChainGraph({
   onSelectModule,
   onSeek,
   evidenceItems = [],
+  onOpenRawModal,
 }: {
   frame?: Frame;
   pinnedPrediction?: PinnedPrediction | null;
@@ -68,7 +71,7 @@ export function EvidenceChainGraph({
   onSelectModule: (m: ModuleNodeId) => void;
   onSeek: (t: number) => void;
   onOpenRawModal?: (initialTopic?: string) => void;
-  evidenceItems?: Evidence[];
+  evidenceItems?: Event[];
 }) {
   const [direction, setDirection] = useState<"upstream" | "downstream">("downstream");
 
@@ -82,101 +85,53 @@ export function EvidenceChainGraph({
   const ds: DownstreamChain | null | undefined =
     pinnedPrediction?.downstream ?? frame?.downstream;
 
-  const dsPlan =
-    ds?.directly_consumed && ds.planning_consumers.length > 0
-      ? ds.planning_consumers[0]
-      : ds?.nearest_consumed?.planning_consumers[0] ?? null;
-  const dsCtrl = dsPlan?.controls[0] ?? null;
+  const forward = direction === "downstream";
+  const dsPlan = ds?.planning_consumers.find((p) => p.control_count > 0) ?? ds?.planning_consumers[0];
+  const dsCtrl = dsPlan?.controls[0];
+  const consumedPlan = frame?.consumed_planning;
+  const gap = forward && !ds?.ambiguous && !ds?.directly_consumed && Boolean(ds?.nearest_consumed);
+  const link1Status = forward
+    ? ds?.directly_consumed ? "matched" : ds?.ambiguous ? "ambiguous" : gap ? "not_sampled" : "unmatched"
+    : predPlanReceipt?.status ?? "no_consumer";
+  const link2Status = forward
+    ? dsCtrl ? "matched" : gap ? "not_sampled" : "no_consumer"
+    : planCtrlReceipt?.status ?? "no_consumer";
+  const link1Info = RECEIPT_LABELS[link1Status] ?? RECEIPT_LABELS.unmatched;
+  const link2Info = RECEIPT_LABELS[link2Status] ?? RECEIPT_LABELS.unmatched;
+  const predTime = forward ? ds?.prediction_t_s : predPlanReceipt?.t_s;
+  const planTime = forward ? dsPlan?.t_s : consumedPlan?.t_s;
+  const ctrlTime = forward ? dsCtrl?.t_s : frame?.control?.t_s;
 
-  const predEvCount = evidenceItems.filter((e) => e.module === "Prediction").length;
-  const planEvCount = evidenceItems.filter((e) => e.module === "Planning").length;
-  const ctrlEvCount = evidenceItems.filter((e) => e.module === "Control").length;
-
-  const useDownstream = direction === "downstream" && Boolean(ds);
-
-  const predTime = useDownstream
-    ? ds?.prediction_t_s
-    : (predPlanReceipt?.t_s ?? frame?.messages.prediction?.t_s ?? null);
-
-  const planTime = useDownstream
-    ? (ds?.directly_consumed ? dsPlan?.t_s : null)
-    : (planCtrlReceipt?.t_s ?? frame?.messages.planning?.t_s ?? null);
-
-  const ctrlTime = useDownstream
-    ? (ds?.directly_consumed ? dsCtrl?.t_s : null)
-    : (frame?.messages.control?.t_s ?? null);
-
-  const link1Status = useDownstream
-    ? ds?.directly_consumed
-      ? "matched"
-      : "not_sampled"
-    : (predPlanReceipt?.status ?? "no_consumer");
-
-  const link2Status = useDownstream
-    ? ds?.directly_consumed && (dsPlan?.control_count ?? 0) > 0
-      ? "matched"
-      : ds?.directly_consumed
-        ? "no_consumer"
-        : "not_sampled"
-    : (planCtrlReceipt?.status ?? "no_consumer");
-
-  const link1Info = RECEIPT_LABELS[link1Status] ?? { text: "未关联", verified: false };
-  const link2Info = RECEIPT_LABELS[link2Status] ?? { text: "未关联", verified: false };
-
-  const predSummary = (() => {
-    const p0 = frame?.predictions[0];
-    const err3 = p0?.errors_3s?.[0]?.error_m;
-    if (err3 != null) return `3 秒预测偏差 ${err3.toFixed(1)} 米`;
-    if (frame?.predictions.length) return `正在追踪 ${frame.predictions.length} 个目标`;
-    return "此时刻无预测输出";
-  })();
-
-  const planSummary = (() => {
-    if (useDownstream && !ds?.directly_consumed) {
-      return "该帧预测落在规划间隙，未被采样";
-    }
-    if (useDownstream && ds?.directly_consumed && dsPlan) {
-      if (dsPlan.point_count === 0) return "规划未生成可行路径";
-      const decs = dsPlan.decisions
-        .filter((d) => d.object_name !== "DEST")
-        .map((d) => translateDecision(d.type || d.action))
-        .filter(Boolean);
-      return decs.length ? `决策：${decs[0]}` : "正常输出行驶路径";
-    }
-    if (frame?.planning) {
-      if (frame.planning.is_estop) return "触发紧急制动";
-      if (frame.planning.points.length === 0) return "规划未生成可行路径";
-      const st = (frame.planning.status ?? "").toUpperCase();
-      if (st && st !== "OK") return "规划器回报异常状态";
-      const decs = frame.planning.decisions
-        .filter((d) => d.object_name !== "DEST")
-        .map((d) => translateDecision(d.type || d.action))
-        .filter(Boolean);
-      return decs.length ? `决策：${decs[0]}` : "正常输出行驶路径";
-    }
-    return "此时刻无规划输出";
-  })();
-
-  const ctrlSummary = (() => {
-    if (useDownstream && !ds?.directly_consumed) {
-      return "未触发下游控制更新";
-    }
-    if (useDownstream && ds?.directly_consumed && dsCtrl) {
-      const pedal =
-        (dsCtrl.brake ?? 0) > (dsCtrl.throttle ?? 0)
-          ? `制动 ${fmt(dsCtrl.brake, 0)}%`
-          : `油门 ${fmt(dsCtrl.throttle, 0)}%`;
-      return `目标车速 ${fmt(dsCtrl.speed_ref, 1)} m/s · ${pedal}`;
-    }
-    if (frame?.control) {
-      const pedal =
-        (frame.control.brake ?? 0) > (frame.control.throttle ?? 0)
-          ? `制动 ${fmt(frame.control.brake, 0)}%`
-          : `油门 ${fmt(frame.control.throttle, 0)}%`;
-      return `目标车速 ${fmt(frame.control.speed_ref, 1)} m/s · ${pedal}`;
-    }
-    return "此时刻无控制输出";
-  })();
+  const anomalyCount = (module: ModuleNodeId, time: N | undefined) =>
+    time == null ? 0 : evidenceItems.filter((e) =>
+      e.module === module && isAnomaly(e) && Math.abs(e.t_s - time) < 0.000001
+    ).length;
+  const predEvCount = anomalyCount("Prediction", predTime);
+  const planStatus = forward ? dsPlan?.status : consumedPlan?.status;
+  const points = forward ? dsPlan?.point_count : consumedPlan?.points.length;
+  const planFault = Boolean(planStatus && planStatus !== "OK") || points === 0;
+  const control = forward ? dsCtrl : frame?.control;
+  const ctrlFault = Boolean(control?.status && control.status !== "OK");
+  const planEvCount = Math.max(Number(planFault), anomalyCount("Planning", planTime));
+  const ctrlEvCount = Math.max(Number(ctrlFault), anomalyCount("Control", ctrlTime));
+  const predSummary = predTime == null ? "缺少已核验的预测报文"
+    : `预测报文 #${(forward ? ds?.prediction_seq : frame?.consumed_prediction?.seq) ?? "—"}`;
+  const decision = (forward ? dsPlan?.decisions : consumedPlan?.decisions)?.find((d) => d.object_name !== "DEST");
+  const planSummary = planFault ? (points === 0 ? "规划未输出轨迹" : "规划器回报异常状态")
+    : gap ? "本帧预测未被规划采样"
+    : decision ? translateDecision(decision.type || decision.action)
+    : points != null ? `规划输出 ${points} 个轨迹点` : "暂无匹配的规划报文";
+  const ctrlSummary = ctrlFault ? "控制器回报异常状态" : control
+    ? `参考车速 ${formatSpeed(control.speed_ref)} · 制动 ${fmt(control.brake, 0)}%`
+    : gap ? "本帧无对应控制更新" : "暂无匹配的控制报文";
+  const nearestT = gap ? ds?.nearest_consumed?.prediction_t_s : null;
+  const fault = predEvCount + planEvCount + ctrlEvCount > 0;
+  const complete = link1Info.verified && link2Info.verified;
+  const statusText = fault ? "当前消息包含模块异常，见卡片中的观测。"
+    : complete ? "链路完整，两段消息传递均已核实。"
+    : gap ? `正常采样间隙，相邻完整链路位于 ${fmt(nearestT, 2)} s。`
+    : !frame || (forward && !ds) || (!forward && !frame.control) ? "当前数据不足，无法核验链路。"
+    : "上游引用缺失或未能唯一匹配，链路尚未核实。";
 
   const renderEdge = (info: { text: string; verified: boolean }) => (
     <div
@@ -225,13 +180,13 @@ export function EvidenceChainGraph({
                 {evCount} 异常
               </span>
             ) : (
-              <span className="ev-chain__badge">正常</span>
+              <span className="ev-chain__badge">{tS == null ? (gap ? "间隙" : "待核验") : "已记录"}</span>
             )}
           </div>
           <div className="ev-chain__seq">
             {tS != null ? `时刻 ${tS.toFixed(2)} 秒` : "此时刻未采样"}
           </div>
-          <p className="ev-chain__summary">{summary}</p>
+          <p className="ev-chain__summary" title={summary}>{summary}</p>
         </button>
       </div>
     );
@@ -271,20 +226,17 @@ export function EvidenceChainGraph({
         {renderNode("Control", ctrlTime, ctrlSummary, ctrlEvCount)}
       </div>
 
-      {useDownstream && ds && !ds.directly_consumed && ds.nearest_consumed && (
-        <div className="ev-chain__nearest-hint">
-          <span>
-            当前帧处于规划采样间隙，相邻已传递的完整链路位于{" "}
-            <b>{ds.nearest_consumed.prediction_t_s.toFixed(2)} 秒</b>
-          </span>
-          <button
-            type="button"
-            onClick={() => onSeek(ds.nearest_consumed!.prediction_t_s + 1e-6)}
-          >
-            跳至该时刻
-          </button>
-        </div>
-      )}
+      <div className={`ev-chain__nearest-hint ${fault ? "has-fault" : complete ? "is-complete" : ""}`}>
+        <span>{statusText}</span>
+      </div>
+      <div className="ev-chain__actions">
+        <button type="button" disabled={nearestT == null}
+          onClick={() => nearestT != null && onSeek(nearestT + 1e-9)}>跳至该时刻</button>
+        <button type="button" disabled={!frame}
+          onClick={() => onOpenRawModal?.(direction === "upstream" ? "consumed_planning" : "downstream")}>
+          查看链路报文
+        </button>
+      </div>
     </div>
   );
 }

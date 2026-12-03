@@ -166,6 +166,9 @@ def prepare(upstream: Path, output: Path) -> None:
 
     # 6. Extend LiveAnalysisScreen & GlobalDiagnosisScreen with dynamic stage label, optional heading override & unified timeline footer
     live = output / "src/cockpit/LiveAnalysisScreen.tsx"
+    insert(live, "  highRiskObjects: number;", "  highRiskObjects: number;\n  overviewLabels?: [string, string];")
+    insert(live, "<span>高危目标<strong>", '<span>{monitoring.overviewLabels?.[0] ?? "高危目标"}<strong>')
+    insert(live, "<span>中危目标<strong>", '<span>{monitoring.overviewLabels?.[1] ?? "中危目标"}<strong>')
     insert(
         live,
         "  onSceneSelect: (sceneKey: string) => void;\n};",
@@ -201,6 +204,18 @@ def prepare(upstream: Path, output: Path) -> None:
         '<aside className="cockpit-monitor cockpit-glass-panel" aria-label="实时监测">',
         '<aside className="cockpit-monitor cockpit-glass-panel" aria-label="实时监测" data-lenis-prevent-wheel="" data-cockpit-wheel-trap="">',
     )
+
+    # The shared nuScenes report contract requires a numeric confidence. Apollo
+    # reports have a model self-assessment only when an agent actually returned one.
+    workspace = output / "src/features/diagnosis/AnalysisWorkspace.tsx"
+    insert(workspace, "  const { analysis } = report;", """  const { analysis } = report;
+  const apollo = report.meta.data_version.startsWith("apollo-report-");
+  const modelRated = report.meta.generation.mode === "model-grounded";""")
+    insert(workspace, "Object.entries(analysis.risk_profile).map(",
+           'Object.entries(analysis.risk_profile).filter(([key]) => key !== "confidence" || !apollo || modelRated).map(')
+    insert(workspace, "{scoreLabels[key as keyof typeof scoreLabels]}",
+           '{apollo && key === "confidence" ? "模型自评" : scoreLabels[key as keyof typeof scoreLabels]}')
+    insert(workspace, "% 置信</strong>", '% {apollo ? "模型自评" : "置信"}</strong>')
 
     diag = output / "src/cockpit/GlobalDiagnosisScreen.tsx"
     insert(

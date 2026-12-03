@@ -98,11 +98,13 @@ def get_speed_alignment_snapshot(
     info: dict[str, Any],
     anchor_s: float,
     half_window_s: float = 0.5,
+    *, window_s: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """HINT mandatory local alignment across Planning intent, Control command, and Chassis speed."""
     start_ns = int(info["start_ns"])
-    lo_s = max(0.0, anchor_s - half_window_s)
-    hi_s = min(float(info["duration_s"]), anchor_s + half_window_s)
+    bounds = window_s or (0.0, float(info["duration_s"]))
+    lo_s = max(bounds[0], anchor_s - half_window_s)
+    hi_s = min(bounds[1], anchor_s + half_window_s)
     steps = 11
     times = [lo_s + (hi_s - lo_s) * i / max(1, steps - 1) for i in range(steps)] if hi_s > lo_s else [anchor_s]
     observations = []
@@ -123,6 +125,12 @@ def get_speed_alignment_snapshot(
         observations.append(
             {
                 "t_s": round(t, 4),
+                "message_refs": {
+                    kind: {k: msg.get(k) for k in ("seq", "t_s", "record_ns")}
+                    for kind, msg in (("planning", plan), ("control", ctrl),
+                                      ("chassis", ch) if (ch or {}).get("speed_mps") is not None else ("ego", ego))
+                    if msg is not None
+                },
                 "plan_seq": plan.get("seq") if plan else None,
                 "plan_status": plan.get("status") if plan else None,
                 "plan_v_mps": round(float(plan_v), 3) if plan_v is not None else None,
@@ -690,6 +698,7 @@ def skill_prediction_timeliness(
                     "target_id": oid,
                     "t_s": round(t_viol, 6),
                     "seq": None,
+                    "message_kind": "ego",
                     "record_ns": interval.get("first_violation_ns"),
                 }
             )
@@ -893,11 +902,11 @@ def skill_planning_feasibility(
                     "module": "Planning",
                     "skill": "planning-feasibility",
                     "title": "违规锚点附近规划持续发出低速停车指令",
-                    "detail": f"在 {anchor_s:.2f} 秒首次触发安全违规附近，规划模块给出的目标车速仅 {pv:.2f} m/s（不高于 {cfg['low_speed_gate_mps']} m/s），说明停滞源于规划决策。",
+                    "detail": f"在 {anchor_s:.2f} 秒首次触发安全违规附近，规划模块给出的目标车速仅 {pv:.2f} m/s（不高于 {cfg['low_speed_gate_mps']} m/s），该帧的低速目标可用于核查停车决策。",
                     "target_id": None,
-                    "t_s": round(anchor_s, 6),
+                    "t_s": anchor["message_refs"]["planning"]["t_s"],
                     "seq": anchor.get("plan_seq"),
-                    "record_ns": interval.get("first_violation_ns"),
+                    "record_ns": anchor["message_refs"]["planning"]["record_ns"],
                 }
             )
 

@@ -11,6 +11,7 @@
 *.db
 *.log
 *.mp4
+!/docs/stability/scene03-replay.mp4
 *.bin
 node_modules/
 __pycache__/

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { humanizeReportText } from "./reportAdapter";
 import { createPortal } from "react-dom";
 
 type FrameResult = {
@@ -46,10 +47,10 @@ export function RoadFrameDiagnosis({
             {pending ? <p>正在诊断…</p> : error ? <p role="alert">{error}</p> : result ? (
               <>
                 <h3>{risk[result.riskLevel]}风险</h3>
-                <p>{result.conclusion}</p>
+                <p>{humanizeReportText(result.conclusion)}</p>
                 <details>
                   <summary>分析依据</summary>
-                  <p>{result.thought}</p>
+                  <p>{humanizeReportText(result.thought)}</p>
                 </details>
                 <p>{result.mode === "model" ? "模型诊断" : "本地分析"}</p>
               </>

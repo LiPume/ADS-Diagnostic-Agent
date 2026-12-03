@@ -32,3 +32,10 @@
 - `node tools/ui_smoke.cjs --screenshots`：**9/9 项全通过，`browserErrors: 0`**
 - `node tools/capture.cjs` & `.venv/bin/python tools/registration.py` & `node tools/print.cjs`：**6 张实机图、7 页操作说明书、60 页源程序鉴别材料（24 个源文件，12,119 物理行）生成通过**
 - 全程 `OPENAI_API_KEY="" ADS_ENABLE_MODEL=0`，**付费外部模型调用次数 = 0**。
+
+## 2026-12-03 整改证据
+实际 Git 根目录为本文件所在目录。远端 product-v1 已获取并核对为 3389786。外层项目的 research_plan.md 缺失，已读取 PROJECT_SPEC.md 与 EXECUTION_PLAN.md。产品整改按本轮用户给出的现行版本与验收范围执行。
+
+本轮 Chrome 在 1440×900、1920×1080、1280×800 的 Scene 03 工作台与诊断页均已记录位置与尺寸，第一次完整测量的固定组件最大差 0 CSS px；目视发现工作台时间轴的窗口按钮仍有裁切，需额外检查内容边界。原生 Safari 27.2 的 WebDriver 明确要求手动启用远程自动化，用户改为接受 Chrome。真实 DeepSeek 两项探测成功，一次 Scene 03 10–18 s、目标 428 诊断的 5 次日志工具调用完成，因果链首与根因冲突，后端拒收，用户指定保留首次结果。12 个内置 Apollo、10 个 nuScenes 均通过无密钥 HTTP 诊断、存档和导出。真实外部 scene12_7.record 从上传进入独立缓存，SHA-256 与场景标识核对一致。
+
+最终复验涵盖 Chrome 控件零位移、按容器重排后的时间轴边界、外部 Record、精准回跳、长播 GC/RSS 对照和 13.08 s 的 Scene 03 录屏。G​C 后堆约 19–20 MiB；关闭网络观测的独立 Chrome 进程 RSS 经 8 段回放自行回落。正式判断见 docs/项目验收.md。

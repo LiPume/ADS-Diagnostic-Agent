@@ -94,7 +94,7 @@ export function TelemetryChart({
   useEffect(() => {
     setZoomRange(null);
     setHiddenKeys(new Set());
-  }, [series]);
+  }, [samples, series]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -156,8 +156,8 @@ export function TelemetryChart({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(size.width * dpr);
-    canvas.height = Math.round(size.height * dpr);
+    if (canvas.width !== Math.round(size.width * dpr)) canvas.width = Math.round(size.width * dpr);
+    if (canvas.height !== Math.round(size.height * dpr)) canvas.height = Math.round(size.height * dpr);
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -263,19 +263,6 @@ export function TelemetryChart({
       ctx.restore();
     }
 
-    // Live synchronized playback cursor
-    if (currentTime >= domain[0] && currentTime <= domain[1]) {
-      const cx = xOf(currentTime);
-      ctx.save();
-      ctx.strokeStyle = "#78c9ef";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(cx, pad.top);
-      ctx.lineTo(cx, pad.top + plotH);
-      ctx.stroke();
-      ctx.restore();
-    }
-
     // Crosshair on hover
     if (hoverState && samples[hoverState.index]) {
       const sample = samples[hoverState.index];
@@ -319,7 +306,6 @@ export function TelemetryChart({
     ctx.restore();
   }, [
     brush,
-    currentTime,
     domain,
     events,
     hoverState,
@@ -474,6 +460,10 @@ export function TelemetryChart({
           }}
         />
 
+        {yBounds && currentTime >= domain[0] && currentTime <= domain[1] && (
+          <i className="telemetry-chart__cursor" aria-hidden="true"
+            style={{ left: xOf(currentTime), top: pad.top, height: plotH }} />
+        )}
         {hoveredSample && (
           <div className="telemetry-chart__tooltip" aria-live="off">
             <strong>t = {hoveredSample.t_s.toFixed(2)} s</strong>
@@ -483,7 +473,7 @@ export function TelemetryChart({
                 <span key={String(s.key)}>
                   <i style={{ background: s.color }} />
                   {s.name}:{" "}
-                  <b>{typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(2)} ${unit}` : "缺失"}</b>
+                  <b>{typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(unit === "km/h" ? 1 : 2)} ${unit}` : "缺失"}</b>
                 </span>
               );
             })}
@@ -634,7 +624,7 @@ export function ClearanceFootprintView({
           </>
         )}
         <text x="10" y={h - 8} fill="#9bc2ba" fontSize="10">
-          青色：自车 4.70×2.06m · 虚线：规划同刻外形 · 黄绿：目标 #{targetId ?? "焦点"} · 红线：最近表面距离
+          青色：自车轮廓 · 虚线：规划同刻外形 · 黄绿：目标 #{targetId ?? "焦点"} · 红线：最近表面距离
         </text>
       </svg>
     </div>
@@ -644,79 +634,73 @@ export function ClearanceFootprintView({
 /**
  * Miniature real-data trajectory & HD map thumbnail for SceneEntryScreen rail items.
  */
-export function ScenePreviewThumb({ env }: { env?: ApolloEnvironment }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+export function renderScenePreview(env: ApolloEnvironment): string {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  const w = 56;
+  const h = 34;
+  canvas.width = w * 2;
+  canvas.height = h * 2;
+  ctx.scale(2, 2);
+  ctx.fillStyle = "#08181b";
+  ctx.fillRect(0, 0, w, h);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !env) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const w = 56;
-    const h = 34;
-    canvas.width = w * 2;
-    canvas.height = h * 2;
-    ctx.scale(2, 2);
-    ctx.fillStyle = "#08181b";
-    ctx.fillRect(0, 0, w, h);
+  const egoPts = env.motion.ego;
+  if (!egoPts.length) return "";
+  const minX = env.bounds.min_x;
+  const maxX = env.bounds.max_x;
+  const minY = env.bounds.min_y;
+  const maxY = env.bounds.max_y;
+  const spanX = Math.max(20, maxX - minX);
+  const spanY = Math.max(12, maxY - minY);
+  const s = Math.min((w - 8) / spanX, (h - 8) / spanY);
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  const mapPt = (x: number, y: number) => [
+    w * 0.5 + (x - cx) * s,
+    h * 0.5 - (y - cy) * s,
+  ];
 
-    const egoPts = env.motion.ego;
-    if (!egoPts.length) return;
-    const minX = env.bounds.min_x;
-    const maxX = env.bounds.max_x;
-    const minY = env.bounds.min_y;
-    const maxY = env.bounds.max_y;
-    const spanX = Math.max(20, maxX - minX);
-    const spanY = Math.max(12, maxY - minY);
-    const s = Math.min((w - 8) / spanX, (h - 8) / spanY);
-    const cx = (minX + maxX) * 0.5;
-    const cy = (minY + maxY) * 0.5;
-    const mapPt = (x: number, y: number) => [
-      w * 0.5 + (x - cx) * s,
-      h * 0.5 - (y - cy) * s,
-    ];
-
-    if (env.map.available) {
-      ctx.strokeStyle = "rgba(116, 179, 174, 0.35)";
-      ctx.lineWidth = 1;
-      env.map.lanes.slice(0, 40).forEach((lane) => {
-        lane.center.forEach((seg) => {
-          ctx.beginPath();
-          seg.forEach(([x, y], i) => {
-            const [px, py] = mapPt(x, y);
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          });
-          ctx.stroke();
+  if (env.map.available) {
+    ctx.strokeStyle = "rgba(116, 179, 174, 0.35)";
+    ctx.lineWidth = 1;
+    env.map.lanes.slice(0, 40).forEach((lane) => {
+      lane.center.forEach((seg) => {
+        ctx.beginPath();
+        seg.forEach(([x, y], i) => {
+          const [px, py] = mapPt(x, y);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
         });
+        ctx.stroke();
       });
-    }
-
-    // Ego path
-    ctx.strokeStyle = "#5fd6f4";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    egoPts.forEach((p, i) => {
-      const [px, py] = mapPt(p.x, p.y);
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
     });
-    ctx.stroke();
+  }
 
-    // Representative obstacle dots
-    ctx.fillStyle = "#f4be52";
-    Object.values(env.motion.obstacles)
-      .slice(0, 6)
-      .forEach((obs) => {
-        const mid = obs.track[obs.track.length >> 1];
-        if (mid) {
-          const [px, py] = mapPt(mid.x, mid.y);
-          ctx.beginPath();
-          ctx.arc(px, py, 1.8, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      });
-  }, [env]);
+  // Ego path
+  ctx.strokeStyle = "#5fd6f4";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  egoPts.forEach((p, i) => {
+    const [px, py] = mapPt(p.x, p.y);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
 
-  return <canvas ref={canvasRef} className="scene-preview-thumb" aria-hidden="true" />;
+  // Representative obstacle dots
+  ctx.fillStyle = "#f4be52";
+  Object.values(env.motion.obstacles)
+    .slice(0, 6)
+    .forEach((obs) => {
+      const mid = obs.track[obs.track.length >> 1];
+      if (mid) {
+        const [px, py] = mapPt(mid.x, mid.y);
+        ctx.beginPath();
+        ctx.arc(px, py, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+  return canvas.toDataURL("image/png");
 }

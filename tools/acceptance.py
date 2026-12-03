@@ -2,14 +2,19 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import http.client
 import json
+import os
 import time
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 from websockets.sync.client import connect
 
-BASE = "http://127.0.0.1:8080/api/v1"
+ORIGIN = os.getenv("ADS_API_URL", "http://127.0.0.1:8080").rstrip("/")
+BASE = ORIGIN + "/api/v1"
 
 
 def api(route: str, data=None):
@@ -27,6 +32,32 @@ def complete(route, job):
     if job["stage"] != "complete":
         raise RuntimeError((job["stage"], job["error"]))
     return job
+
+
+def verify_import(path: Path):
+    origin = urlsplit(ORIGIN)
+    if origin.scheme != "http" or origin.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise ValueError("验收只向本机上传 Record。")
+    connection = http.client.HTTPConnection(origin.hostname, origin.port, timeout=240)
+    try:
+        with path.open("rb") as stream:
+            connection.request("POST", "/api/v1/imports?filename=" + quote(path.name), body=stream,
+                               headers={"Content-Type":"application/octet-stream",
+                                        "Content-Length":str(path.stat().st_size)})
+        response = connection.getresponse()
+        assert response.status == 202, response.status
+        uploaded = complete("/jobs/", json.load(response))["report"]
+    finally:
+        connection.close()
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    sid = uploaded["scene_id"]
+    assert sid == "import-" + digest
+    report = complete("/jobs/", api(f"/scenes/{sid}/diagnoses", {"mode":"offline"}))["report"]
+    assert report["scene_id"] == sid and report["mode"] == "offline"
+    return {"id": sid, "filename": path.name, "bytes": path.stat().st_size,
+            "mode": report["mode"], "status": report["conclusion_status"], "evidence": len(report["evidence"]),
+            "verdicts": report["stl_monitor"]["verdict_counts"]}
 
 
 def verify():
@@ -54,7 +85,8 @@ def verify():
             assert samples > 0
             result = dict(id=sid, duration_s=duration, record=detail["filename"], replay_topics=detail["indexed_topics"],
                           targets=detail["targets"], frame_latency_ms=round(elapsed,1), stl=len(detail["stl"]),
-                          samples=samples, evidence=len(report["evidence"]), conclusion_status=report["conclusion_status"],
+                          samples=samples, evidence=len(report["evidence"]),
+                          verdicts=report["stl_monitor"].get("verdict_counts"), conclusion_status=report["conclusion_status"],
                           candidates=[c["module"] for c in report["candidates"]])
         elif scene["source"] == "nuscenes":
             assert scene["integrity"] == "complete" and all(scene["assets"].values())
@@ -74,7 +106,7 @@ def verify():
     assert len(results) == 22
     public = Path(__file__).resolve().parents[1] / ".local/frontend/public"
     telemetry = json.loads((public/"telemetry.json").read_text())[0]
-    with connect("ws://127.0.0.1:8080/ws", open_timeout=10) as ws:
+    with connect(ORIGIN.replace("http", "ws", 1) + "/ws", open_timeout=10) as ws:
         ws.send(json.dumps({k:v for k,v in telemetry.items() if k in ("time","speedKmh","brake","throttle","steering","accel","scene")}))
         current = json.loads(ws.recv(timeout=15))
         assert current["riskLevel"] in ("low","medium","high","unknown")
@@ -84,8 +116,9 @@ def verify():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--record", type=Path, help="通过本机上传入口独立核验此 Record")
     args = parser.parse_args()
-    result = verify()
+    result = verify_import(args.record) if args.record else verify()
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")

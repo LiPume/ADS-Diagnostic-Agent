@@ -8,14 +8,17 @@ Raw API keys are never returned by read APIs once saved.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -62,12 +65,30 @@ def validate_base_url(url: str) -> str:
     parsed = urlsplit(clean)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("Base URL 必须为合法的 http:// 或 https:// 地址。")
+    if (not parsed.hostname or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment or any(c.isspace() or c == chr(92) for c in clean)):
+        raise ValueError("Base URL 只能包含协议、主机、端口和路径。")
+    _ = parsed.port  # Reject malformed TCP ports before saving credentials.
+    if parsed.scheme == "http":
+        try:
+            local = ipaddress.ip_address(parsed.hostname).is_loopback
+        except ValueError:
+            local = parsed.hostname.lower() == "localhost"
+        if not local:
+            raise ValueError("外部模型服务须使用 HTTPS。HTTP 仅支持本机回环地址。")
     return clean
+
+
+def same_origin(first: str, second: str) -> bool:
+    def origin(value):
+        u = urlsplit(value)
+        return u.scheme, u.hostname, u.port or (443 if u.scheme == "https" else 80)
+    return origin(first) == origin(second)
 
 
 def sanitize_error_text(text: str, secret: str = "") -> str:
     clean = (text or "").strip()
-    if secret and len(secret) >= 6:
+    if secret:
         clean = clean.replace(secret, "[REDACTED]")
     return clean[:320]
 
@@ -104,8 +125,8 @@ def classify_openai_error(exc: Exception, secret: str = "") -> tuple[str, str]:
         return "connection_error", "无法连接至指定 Base URL，请确认服务地址可达且网络正常。"
     if isinstance(exc, APIStatusError):
         code = getattr(exc, "status_code", None)
-        return f"http_{code or 'error'}", f"模型服务返回错误（HTTP {code or '未知'}）：{raw}"
-    return "api_error", f"模型调用失败：{raw or type(exc).__name__}"
+        return f"http_{code or 'error'}", f"模型服务返回错误（HTTP {code or '未知'}）。"
+    return "api_error", "模型调用失败，请检查服务地址、模型及服务商状态。"
 
 
 class CredentialStore:
@@ -113,7 +134,7 @@ class CredentialStore:
 
     def __init__(self, state_dir: Path):
         self.state_dir = state_dir.resolve()
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.fallback_file = self.state_dir / ".secrets.json"
         ns = hashlib.sha256(str(self.state_dir).encode("utf-8")).hexdigest()[:12]
         self.service_name = f"{KEYCHAIN_SERVICE_PREFIX}.{ns}"
@@ -129,60 +150,61 @@ class CredentialStore:
             and Path("/usr/bin/security").is_file()
         )
 
-    def _read_fallback(self) -> dict[str, str]:
-        if not self.fallback_file.is_file():
-            return {}
-        try:
-            data = json.loads(self.fallback_file.read_text(encoding="utf-8"))
-            return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            return {}
+    @contextmanager
+    def _locked_fallback(self):
+        # A separate lock file survives atomic replacement of the JSON file.
+        fd = os.open(self.state_dir / ".secrets.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "r+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
 
-    def _write_fallback(self, payload: dict[str, str]) -> None:
-        tmp = self.fallback_file.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    def _require_owned_directory(self):
+        stat = self.state_dir.stat()
+        if stat.st_uid != os.getuid() or stat.st_mode & 0o022:
+            raise PermissionError("本机凭据目录须由当前账户拥有，并禁止其他账户写入。")
+
+    def _read_fallback(self) -> dict[str, str]:
+        self._require_owned_directory()
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump(payload, stream, ensure_ascii=False)
-        except Exception:
-            tmp.unlink(missing_ok=True)
-            raise
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.fallback_file)
-        os.chmod(self.fallback_file, 0o600)
+            fd = os.open(self.fallback_file, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return {}
+        with os.fdopen(fd, encoding="utf-8") as stream:
+            os.fchmod(fd, 0o600)
+            data = json.load(stream)
+        if not isinstance(data, dict):
+            raise ValueError("本机凭据文件格式异常。")
+        return data
+
+    def _update_fallback(self, account: str, secret: str | None) -> None:
+        self._require_owned_directory()
+        with self._locked_fallback():
+            data = self._read_fallback()
+            if secret is None:
+                if account not in data:
+                    return
+                del data[account]
+            else:
+                data[account] = secret
+            fd, tmp = tempfile.mkstemp(prefix=".secrets-", dir=self.state_dir)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    json.dump(data, stream, ensure_ascii=False)
+                os.replace(tmp, self.fallback_file)
+            finally:
+                Path(tmp).unlink(missing_ok=True)
 
     def set_secret(self, account: str, secret: str) -> str:
         if self.prefer_keychain:
+            from .macos_credentials import put
             try:
-                res = subprocess.run(
-                    [
-                        "/usr/bin/security",
-                        "add-generic-password",
-                        "-U",
-                        "-s",
-                        self.service_name,
-                        "-a",
-                        account,
-                        "-w",
-                        secret,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=False,
-                )
-                if res.returncode == 0:
-                    # Clean any stale fallback entry for this account
-                    data = self._read_fallback()
-                    if account in data:
-                        data.pop(account, None)
-                        self._write_fallback(data)
-                    return "macos_keychain"
-            except Exception:
+                put(self.service_name, account, secret)
+            except OSError:
                 pass
-        data = self._read_fallback()
-        data[account] = secret
-        self._write_fallback(data)
+            else:
+                self._update_fallback(account, None)
+                return "macos_keychain"
+        self._update_fallback(account, secret)
         return "protected_local_file"
 
     def get_secret(self, account: str, backend_hint: str = "") -> str | None:
@@ -228,10 +250,7 @@ class CredentialStore:
                 )
             except Exception:
                 pass
-        data = self._read_fallback()
-        if account in data:
-            data.pop(account, None)
-            self._write_fallback(data)
+        self._update_fallback(account, None)
 
 
 class ModelConfigStore:
@@ -239,7 +258,7 @@ class ModelConfigStore:
 
     def __init__(self, state_dir: Path):
         self.state_dir = state_dir.resolve()
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db_path = self.state_dir / "model_config.sqlite3"
         self.secrets = CredentialStore(self.state_dir)
         with closing(self._connect()) as db, db:
@@ -254,6 +273,7 @@ class ModelConfigStore:
                     max_tokens INTEGER NOT NULL DEFAULT 2048,
                     key_hint TEXT NOT NULL,
                     key_backend TEXT NOT NULL,
+                    key_account TEXT,
                     is_active INTEGER NOT NULL DEFAULT 0,
                     last_test_status TEXT NOT NULL DEFAULT 'untested',
                     last_test_message TEXT,
@@ -285,6 +305,10 @@ class ModelConfigStore:
                 );
                 """
             )
+
+            db.execute("BEGIN IMMEDIATE")
+            if "key_account" not in {r["name"] for r in db.execute("PRAGMA table_info(profiles)")}:
+                db.execute("ALTER TABLE profiles ADD COLUMN key_account TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=10)
@@ -326,18 +350,20 @@ class ModelConfigStore:
 
     def resolve_runtime_credentials(self, profile_id: str | None = None) -> dict[str, Any] | None:
         """Internal backend-only accessor returning decrypted credentials for live API requests."""
-        with closing(self._connect()) as db:
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN")
             if profile_id:
                 row = db.execute("SELECT * FROM profiles WHERE id = ?", (profile_id,)).fetchone()
             else:
                 row = db.execute(
                     "SELECT * FROM profiles WHERE is_active = 1 ORDER BY updated_at DESC LIMIT 1"
                 ).fetchone()
-        if not row:
-            return None
-        secret = self.secrets.get_secret(row["id"], row["key_backend"])
-        if not secret:
-            return None
+            if not row:
+                return None
+            validate_base_url(row["base_url"])
+            secret = self.secrets.get_secret(row["key_account"] or row["id"], row["key_backend"])
+            if not secret:
+                return None
         return {
             "id": row["id"],
             "provider": row["provider"],
@@ -346,6 +372,7 @@ class ModelConfigStore:
             "timeout_s": float(row["timeout_s"]),
             "max_tokens": int(row["max_tokens"]),
             "api_key": secret,
+            "updated_at": row["updated_at"],
         }
 
     def create_profile(
@@ -377,6 +404,7 @@ class ModelConfigStore:
         hint = mask_api_key(api_key)
         stamp = now()
         with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             existing_count = db.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
             active_flag = 1 if (set_active or existing_count == 0) else 0
             if active_flag:
@@ -418,38 +446,43 @@ class ModelConfigStore:
         max_tokens: int | None = None,
         set_active: bool | None = None,
     ) -> dict[str, Any]:
-        with closing(self._connect()) as db:
-            row = db.execute("SELECT * FROM profiles WHERE id = ?", (profile_id,)).fetchone()
-        if not row:
-            raise KeyError("未找到指定的模型配置。")
-
-        new_provider = (provider if provider is not None else row["provider"]).strip()
-        new_model = (model if model is not None else row["model"]).strip()
-        if not new_provider or not new_model:
-            raise ValueError("服务提供商名称与模型名称均不能为空。")
-        new_url = validate_base_url(base_url if base_url is not None else row["base_url"])
-        new_timeout = max(5.0, min(300.0, float(timeout_s if timeout_s is not None else row["timeout_s"])))
-        new_max_tokens = max(128, min(16384, int(max_tokens if max_tokens is not None else row["max_tokens"])))
-
-        new_hint = row["key_hint"]
-        new_backend = row["key_backend"]
-        key_changed = False
-        if api_key is not None and api_key.strip():
-            new_backend = self.secrets.set_secret(profile_id, api_key.strip())
-            new_hint = mask_api_key(api_key.strip())
-            key_changed = True
-
-        config_changed = (
-            key_changed
-            or new_url != row["base_url"]
-            or new_model != row["model"]
-        )
-        test_status = "untested" if config_changed else row["last_test_status"]
-        test_message = None if config_changed else row["last_test_message"]
-        tested_at = None if config_changed else row["last_tested_at"]
-        stamp = now()
-
         with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM profiles WHERE id = ?", (profile_id,)).fetchone()
+            if not row:
+                raise KeyError("未找到指定的模型配置。")
+
+            new_provider = (provider if provider is not None else row["provider"]).strip()
+            new_model = (model if model is not None else row["model"]).strip()
+            if not new_provider or not new_model:
+                raise ValueError("服务提供商名称与模型名称均不能为空。")
+            new_url = validate_base_url(base_url if base_url is not None else row["base_url"])
+            if not same_origin(row["base_url"], new_url) and not (api_key or "").strip():
+                raise ValueError("更换服务地址时请重新输入该服务的 API Key。")
+            new_timeout = max(5.0, min(300.0, float(timeout_s if timeout_s is not None else row["timeout_s"])))
+            new_max_tokens = max(128, min(16384, int(max_tokens if max_tokens is not None else row["max_tokens"])))
+
+            new_hint = row["key_hint"]
+            new_backend = row["key_backend"]
+            old_account = row["key_account"] or profile_id
+            new_account = old_account
+            key_changed = False
+            if api_key is not None and api_key.strip():
+                new_account = uuid4().hex
+                new_backend = self.secrets.set_secret(new_account, api_key.strip())
+                new_hint = mask_api_key(api_key.strip())
+                key_changed = True
+
+            config_changed = (
+                key_changed
+                or new_url != row["base_url"]
+                or new_model != row["model"]
+            )
+            test_status = "untested" if config_changed else row["last_test_status"]
+            test_message = None if config_changed else row["last_test_message"]
+            tested_at = None if config_changed else row["last_tested_at"]
+            stamp = now()
+
             if set_active is True:
                 db.execute("UPDATE profiles SET is_active = 0")
             active_val = 1 if set_active is True else (0 if set_active is False else row["is_active"])
@@ -457,7 +490,7 @@ class ModelConfigStore:
                 """
                 UPDATE profiles
                 SET provider=?, base_url=?, model=?, timeout_s=?, max_tokens=?,
-                    key_hint=?, key_backend=?, is_active=?,
+                    key_hint=?, key_backend=?, key_account=?, is_active=?,
                     last_test_status=?, last_test_message=?, last_tested_at=?, updated_at=?
                 WHERE id=?
                 """,
@@ -469,6 +502,7 @@ class ModelConfigStore:
                     new_max_tokens,
                     new_hint,
                     new_backend,
+                    new_account,
                     active_val,
                     test_status,
                     test_message,
@@ -478,6 +512,8 @@ class ModelConfigStore:
                 ),
             )
             updated = db.execute("SELECT * FROM profiles WHERE id = ?", (profile_id,)).fetchone()
+        if key_changed:
+            self.secrets.delete_secret(old_account)
         return self._public_profile(updated)
 
     def activate_profile(self, profile_id: str) -> dict[str, Any]:
@@ -506,7 +542,7 @@ class ModelConfigStore:
                 ).fetchone()
                 if nxt:
                     db.execute("UPDATE profiles SET is_active = 1 WHERE id = ?", (nxt["id"],))
-        self.secrets.delete_secret(profile_id)
+        self.secrets.delete_secret(row["key_account"] or profile_id)
 
     def record_usage(
         self,
@@ -560,9 +596,9 @@ class ModelConfigStore:
                     COALESCE(SUM(call_count), 0) AS total_calls,
                     COALESCE(SUM(CASE WHEN status='success' THEN call_count ELSE 0 END), 0) AS success_calls,
                     COALESCE(SUM(CASE WHEN status!='success' THEN call_count ELSE 0 END), 0) AS failed_calls,
-                    COALESCE(SUM(COALESCE(prompt_tokens, 0)), 0) AS prompt_tokens,
-                    COALESCE(SUM(COALESCE(completion_tokens, 0)), 0) AS completion_tokens,
-                    COALESCE(SUM(COALESCE(total_tokens, 0)), 0) AS total_tokens
+                    CASE WHEN COUNT(*)=COUNT(prompt_tokens) THEN COALESCE(SUM(prompt_tokens),0) END AS prompt_tokens,
+                    CASE WHEN COUNT(*)=COUNT(completion_tokens) THEN COALESCE(SUM(completion_tokens),0) END AS completion_tokens,
+                    CASE WHEN COUNT(*)=COUNT(total_tokens) THEN COALESCE(SUM(total_tokens),0) END AS total_tokens
                 FROM usage_log
                 """
             ).fetchone()
@@ -575,9 +611,9 @@ class ModelConfigStore:
                 "total_calls": int(agg["total_calls"]),
                 "success_calls": int(agg["success_calls"]),
                 "failed_calls": int(agg["failed_calls"]),
-                "prompt_tokens": int(agg["prompt_tokens"]),
-                "completion_tokens": int(agg["completion_tokens"]),
-                "total_tokens": int(agg["total_tokens"]),
+                "prompt_tokens": agg["prompt_tokens"],
+                "completion_tokens": agg["completion_tokens"],
+                "total_tokens": agg["total_tokens"],
             },
             "records": [dict(r) for r in rows],
         }
@@ -591,8 +627,12 @@ class ModelConfigStore:
         api_key: str | None = None,
         model: str | None = None,
         timeout_s: float = 20.0,
+        capability: str = "connection",
     ) -> dict[str, Any]:
         """Run a genuine minimal completion against the user's OpenAI-compatible API."""
+        if capability not in ("connection", "function_calling"):
+            raise ValueError("未知测试类型。")
+        purpose = "connection_test" if capability == "connection" else "function_calling_test"
         resolved_profile_id = profile_id
         if profile_id and not (api_key and api_key.strip()):
             creds = self.resolve_runtime_credentials(profile_id)
@@ -600,6 +640,8 @@ class ModelConfigStore:
                 raise KeyError("未找到该模型配置的保存密钥，请重新输入 API Key。")
             use_provider = (provider or creds["provider"]).strip()
             use_base = validate_base_url(base_url or creds["base_url"])
+            if not same_origin(creds["base_url"], use_base):
+                raise ValueError("测试其他服务地址须重新输入 API Key。")
             use_model = (model or creds["model"]).strip()
             use_key = creds["api_key"]
             use_timeout = max(5.0, min(60.0, float(timeout_s or creds["timeout_s"])))
@@ -614,7 +656,19 @@ class ModelConfigStore:
                 raise ValueError("请先填写 Model Name 再测试连接。")
             use_timeout = max(5.0, min(60.0, float(timeout_s or 20.0)))
 
+        # Save the connection badge only for an unchanged, persisted profile.
+        stamp = None
+        if (profile_id and not (api_key or "").strip() and capability == "connection"
+                and creds["model"] == use_model and creds["base_url"] == use_base):
+            stamp = creds["updated_at"]
+        probe = {}
+        if capability == "function_calling":
+            probe = {"tools": [{"type": "function", "function": {"name": "ping",
+                      "description": "Check the local tool protocol.",
+                      "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}}],
+                     "tool_choice": "auto"}
         started = time.perf_counter()
+        p_tok = c_tok = t_tok = None
         try:
             with OpenAI(
                 api_key=use_key,
@@ -625,34 +679,41 @@ class ModelConfigStore:
                 response = client.chat.completions.create(
                     model=use_model,
                     temperature=0,
-                    max_tokens=16,
+                    max_tokens=128 if probe else 16,
                     messages=[
                         {"role": "system", "content": "Reply with OK."},
-                        {"role": "user", "content": "ping"},
+                        {"role": "user", "content": "Call the ping tool with {}." if probe else "ping"},
                     ],
+                    **probe,
                 )
             latency_ms = int((time.perf_counter() - started) * 1000)
             usage = getattr(response, "usage", None)
             p_tok = getattr(usage, "prompt_tokens", None) if usage else None
             c_tok = getattr(usage, "completion_tokens", None) if usage else None
             t_tok = getattr(usage, "total_tokens", None) if usage else None
-            reply = ""
-            if getattr(response, "choices", None):
-                reply = (response.choices[0].message.content or "").strip()[:80]
+            message = response.choices[0].message if getattr(response, "choices", None) else None
+            reply = (getattr(message, "content", "") or "").strip()
+            if probe:
+                calls = getattr(message, "tool_calls", None) or []
+                if not (len(calls) == 1 and calls[0].function.name == "ping"
+                        and json.loads(calls[0].function.arguments) == {}):
+                    raise ValueError("tool_protocol")
+            elif not reply:
+                raise ValueError("empty_completion")
             self.record_usage(
                 profile_id=resolved_profile_id,
                 provider=use_provider,
                 model=use_model,
-                purpose="connection_test",
+                purpose=purpose,
                 latency_ms=latency_ms,
                 status="success",
                 prompt_tokens=p_tok,
                 completion_tokens=c_tok,
                 total_tokens=t_tok,
             )
-            msg = f"连接成功（{latency_ms} ms）"
-            if resolved_profile_id:
-                self._save_test_status(resolved_profile_id, "connected", msg)
+            msg = f"工具调用核验成功（{latency_ms} ms）" if probe else f"连接成功（{latency_ms} ms）"
+            if stamp:
+                self._save_test_status(resolved_profile_id, "connected", msg, stamp)
             return {
                 "ok": True,
                 "status": "connected",
@@ -662,24 +723,29 @@ class ModelConfigStore:
                 "prompt_tokens": p_tok,
                 "completion_tokens": c_tok,
                 "total_tokens": t_tok,
-                "reply_preview": reply,
+                "capability": capability,
                 "message": msg,
             }
         except Exception as exc:
             latency_ms = int((time.perf_counter() - started) * 1000)
             code, message = classify_openai_error(exc, use_key)
+            if isinstance(exc, (ValueError, AttributeError, TypeError)) and probe:
+                code, message = "tool_protocol", "模型未返回有效的 ping 工具调用。"
+            elif str(exc) == "empty_completion":
+                code, message = "empty_completion", "模型未返回可读回复。"
             self.record_usage(
                 profile_id=resolved_profile_id,
                 provider=use_provider,
                 model=use_model,
-                purpose="connection_test",
+                purpose=purpose,
                 latency_ms=latency_ms,
                 status="failed",
+                prompt_tokens=p_tok, completion_tokens=c_tok, total_tokens=t_tok,
                 error_code=code,
                 error_message=message,
             )
-            if resolved_profile_id:
-                self._save_test_status(resolved_profile_id, "failed", message)
+            if stamp:
+                self._save_test_status(resolved_profile_id, "failed", message, stamp)
             return {
                 "ok": False,
                 "status": "failed",
@@ -690,11 +756,11 @@ class ModelConfigStore:
                 "message": message,
             }
 
-    def _save_test_status(self, profile_id: str, status: str, message: str) -> None:
+    def _save_test_status(self, profile_id: str, status: str, message: str, stamp: str) -> None:
         with closing(self._connect()) as db, db:
             db.execute(
-                "UPDATE profiles SET last_test_status=?, last_test_message=?, last_tested_at=? WHERE id=?",
-                (status, message[:300], now(), profile_id),
+                "UPDATE profiles SET last_test_status=?, last_test_message=?, last_tested_at=? WHERE id=? AND updated_at=?",
+                (status, message[:300], now(), profile_id, stamp),
             )
 
     def get_system_settings(self) -> dict[str, Any]:

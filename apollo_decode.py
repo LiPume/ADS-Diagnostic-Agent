@@ -23,7 +23,7 @@ EXTRA_TOPICS = {
 
 def field(message, path):
     for part in path.split("."):
-        if message is None or part not in message.DESCRIPTOR.fields_by_name:
+        if not hasattr(message, "DESCRIPTOR") or part not in message.DESCRIPTOR.fields_by_name:
             return None
         try:
             if not message.HasField(part):
@@ -87,7 +87,15 @@ def project(kind, m):
         return {"speed_mps": field(m, "speed_mps"), "throttle": field(m, "throttle_percentage"),
                 "brake": field(m, "brake_percentage"), "steering": field(m, "steering_percentage")}
     if kind == "objects":
-        return {"items": [obstacle(o) for o in getattr(m, "perception_obstacle", ())]}
+        descriptor = m.DESCRIPTOR.fields_by_name.get("perception_obstacle")
+        item_type = descriptor.message_type if descriptor is not None else None
+        position = item_type.fields_by_name.get("position") if item_type else None
+        valid_schema = (position is not None and position.message_type is not None
+                        and {"x", "y"}.issubset(position.message_type.fields_by_name)
+                        and descriptor.label == descriptor.LABEL_REPEATED)
+        valid_status = all(field(m, key) in (None, 0) for key in ("error_code", "header.status.error_code"))
+        return {"items": [obstacle(o) for o in m.perception_obstacle] if valid_schema else [],
+                "observation_valid": valid_schema and valid_status}
     if kind == "prediction":
         objects = []
         for o in getattr(m, "prediction_obstacle", ()):
