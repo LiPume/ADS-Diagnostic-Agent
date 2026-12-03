@@ -24,6 +24,10 @@ route {
     @cookie not header Authorization Basic*
     forward_auth @cookie 127.0.0.1:18766 {
         uri /_demo_session
+        # Session verification is always an ordinary GET, including for a WebSocket handshake.
+        header_up -Upgrade
+        header_up -Connection
+        header_up -Sec-WebSocket-*
         header_up -Authorization
     }
     header X-Content-Type-Options nosniff

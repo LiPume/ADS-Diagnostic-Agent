@@ -34,7 +34,8 @@ const local = origin === 'https://127.0.0.1:18443';
       await page.waitForFunction(() => document.querySelector('.hero-video')?.videoWidth > 0);
       assert.equal(await hero.getAttribute('src'), '/driveguard/intro/road.mp4');
       await page.getByRole('link',{name:'技术路线'}).click();
-      await page.waitForFunction(() => document.querySelector('.showcase').scrollTop > innerHeight);
+      await page.waitForFunction(() => Math.abs(document.querySelector('.showcase').scrollTop - document.querySelector('#route').offsetTop) < 3 && !document.querySelector('.lenis-locked'));
+      console.log(width, 'original road and route section loaded');
       await page.locator('.brand').click();
       await page.waitForFunction(() => document.querySelector('.showcase').scrollTop < 50);
       const enter = page.getByRole('button',{name:'进入工作台',exact:true});
@@ -45,6 +46,7 @@ const local = origin === 'https://127.0.0.1:18443';
       await page.getByLabel('访问密码').fill(password);
       await page.getByRole('button',{name:'进入',exact:true}).click();
       await page.waitForURL('**/driveguard/app?**');
+      console.log(width, 'wrong password rejected, session accepted');
       const sessionCookie = (await context.cookies()).find(c=>c.name==='__Secure-driveguard_session');
       assert.ok(sessionCookie?.httpOnly && sessionCookie.secure);
       await page.reload();
@@ -85,4 +87,4 @@ const local = origin === 'https://127.0.0.1:18443';
       await context.close();
     }
   } finally { await browser.close(); }
-})().catch(e=>{console.error(e.message);process.exitCode=1;});
+})().catch(e=>{console.error(e.stack);process.exitCode=1;});
