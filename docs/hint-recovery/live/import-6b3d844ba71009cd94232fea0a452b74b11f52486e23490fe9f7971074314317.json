@@ -1,0 +1,106 @@
+{
+  "scene": "import-6b3d844ba71009cd94232fea0a452b74b11f52486e23490fe9f7971074314317",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 17.273357932,
+    "target_id": null
+  },
+  "record_sha256": "6b3d844ba71009cd94232fea0a452b74b11f52486e23490fe9f7971074314317",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "7291cb100e5c44c098779e823c3a74d9",
+  "agent_status": "pending_verification",
+  "root": null,
+  "candidates": [
+    {
+      "module": "Planning",
+      "evidence_ids": [
+        "E0005",
+        "E0006",
+        "E0007",
+        "E0034"
+      ],
+      "role": "PRIMARY_CANDIDATE",
+      "score": 82
+    },
+    {
+      "module": "Prediction",
+      "evidence_ids": [
+        "E0008"
+      ],
+      "role": "SECONDARY_OR_PROPAGATED",
+      "score": 76
+    }
+  ],
+  "agent_candidate": {
+    "module": "Planning",
+    "evidence_ids": [
+      "E0005",
+      "E0006",
+      "E0007",
+      "E0015",
+      "E0018",
+      "E0028",
+      "E0034",
+      "E0003",
+      "E0012"
+    ],
+    "status": "hypothesis"
+  },
+  "evidence_ids": [],
+  "reason": [
+    "因果环节缺少对应模块或已核实传递的证据。"
+  ],
+  "calls": [
+    [
+      "success",
+      4770,
+      186,
+      4956
+    ],
+    [
+      "success",
+      9407,
+      324,
+      9731
+    ],
+    [
+      "success",
+      12344,
+      1859,
+      14203
+    ],
+    [
+      "success",
+      14331,
+      1884,
+      16215
+    ]
+  ],
+  "tools": [
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "run_diagnostic_skill",
+      "status": "completed"
+    },
+    {
+      "name": "run_diagnostic_skill",
+      "status": "completed"
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "scene": "scene06",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 26.51289746,
+    "target_id": null
+  },
+  "record_sha256": "2ed62bd0e5c0b7207b4e88058be93ab88e1ec28f56a9a9cf3692e69b1766bf72",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "f5d894e2877c449698aaa48dcd3017da",
+  "agent_status": "incomplete",
+  "root": null,
+  "candidates": [],
+  "agent_candidate": null,
+  "evidence_ids": [],
+  "reason": [
+    "模型输出未通过诊断结构校验：List should have at most 20 items after validation, not 28"
+  ],
+  "calls": [
+    [
+      "success",
+      3405,
+      299,
+      3704
+    ],
+    [
+      "success",
+      8059,
+      252,
+      8311
+    ],
+    [
+      "success",
+      13033,
+      209,
+      13242
+    ],
+    [
+      "success",
+      15798,
+      1397,
+      17195
+    ]
+  ],
+  "tools": [
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "error"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "run_diagnostic_skill",
+      "status": "no_observations"
+    }
+  ]
+}

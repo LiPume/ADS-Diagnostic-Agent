@@ -89,6 +89,14 @@ def _supports_step(item: dict, module: str) -> bool:
     return item["module"] == module or edge.get("from", "").capitalize() == module
 
 
+class IncompleteAttribution(ValueError):
+    """Registered observations do not establish the proposed interpretation."""
+
+
+class SubmissionMismatch(IncompleteAttribution):
+    """The agent can correct the structure using already registered evidence."""
+
+
 def _validate_transfers(stages: list[tuple[str, list[dict]]], anchors: set[str]) -> None:
     # Follow specific producer/consumer messages across adjacent stages. A
     # receipt for another prediction on the same road is not a causal link.
@@ -108,7 +116,7 @@ def _validate_transfers(stages: list[tuple[str, list[dict]]], anchors: set[str])
             if not consumers or edge["consumer_record_ns"] in consumers:
                 next_messages.add(edge["consumer_record_ns"])
         if not next_messages:
-            raise ValueError("跨模块因果环节缺少对应报文的唯一消费引用。")
+            raise IncompleteAttribution("跨模块因果环节缺少对应报文的唯一消费引用。")
         reachable = next_messages
 
 
@@ -120,26 +128,26 @@ def validate_citations(registry: EvidenceRegistry, payload, tool_log: list[dict]
               and item["source"] in ROOT_SIGNALS.get(root, set()) and item.get("record_ns")
               and item.get("message_kind") == MESSAGE_KIND.get(root)]
     if root and not faults:
-        raise ValueError("根因缺少对应模块的可回放异常证据。")
+        raise IncompleteAttribution("根因缺少对应模块的可回放异常证据。")
     if root and stages and stages[0][0] != root:
-        raise ValueError("因果链源头与所报根因不一致。")
+        raise SubmissionMismatch("因果链源头与所报根因不一致。")
     for module, items in stages:
         if not items or not all(_supports_step(item, module) for item in items):
-            raise ValueError("因果环节缺少对应模块或已核实传递的证据。")
+            raise SubmissionMismatch("因果环节缺少对应模块或已核实传递的证据。")
     if root and stages and not any(e in stages[0][1] for e in faults):
-        raise ValueError("源头环节没有引用对应的异常消息。")
+        raise SubmissionMismatch("源头环节没有引用对应的异常消息。")
     _validate_transfers(stages, {f["record_ns"] for f in faults})
     stage_ids = {e["id"] for _, items in stages for e in items}
     if root and any(not _supports_step(e, root) and e["id"] not in stage_ids for e in cited):
-        raise ValueError("根因引用了与模块及已核实传递链无关的证据。")
+        raise SubmissionMismatch("根因引用了与模块及已核实传递链无关的证据。")
     targets = {e.get("target_id") for e in cited + [e for _, items in stages for e in items]}
     if root and len(targets - {None}) > 1:
-        raise ValueError("单一根因引用了不同目标的证据。")
+        raise IncompleteAttribution("单一根因引用了不同目标的证据。")
     verified = {e["tool"] for e in tool_log if e["status"] == "completed" and e.get("evidence_ids")}
     if not verified:
         if not root and not stages and not cited and any(e["status"] == "no_observations" for e in tool_log):
             return
-        raise ValueError("尚无成功返回可回放观测的日志工具核验。")
+        raise IncompleteAttribution("尚无成功返回可回放观测的日志工具核验。")
 
 
 def tool_observations(name: str, out: dict, summary: str) -> list[dict]:

@@ -596,11 +596,11 @@ export type AgentDiagnosisResult = {
   status: string;
   provider: string;
   model: string;
-  profile_id: string;
+  profile_id?: string;
   root_cause_module: string | null;
-  confidence: number;
+  confidence: N;
   conclusion: string;
-  rationale: string;
+  rationale?: string;
   causal_chain: {
     stage: string;
     module: string;
@@ -608,7 +608,7 @@ export type AgentDiagnosisResult = {
     evidence_ids: string[];
   }[];
   evidence_ids: string[];
-  recommendations: string[];
+  recommendations?: string[];
   limitations: string[];
   tool_calls: AgentToolCall[];
   llm_calls: {
@@ -623,7 +623,7 @@ export type AgentDiagnosisResult = {
     prompt_tokens: N;
     completion_tokens: N;
     total_tokens: N;
-    total_latency_ms: number;
+    total_latency_ms?: number;
   };
 };
 
@@ -651,7 +651,7 @@ export type Report = {
   conclusion_status?: string;
   window: { start_s: number; end_s: number; target_id: N };
   scene: Scene;
-  candidates: { module: string; evidence_ids: string[]; role?: string; score?: number }[];
+  candidates: { module: string; evidence_ids: string[]; role?: string; score?: N }[];
   evidence: Evidence[];
   recommendations: string[];
   limitations: string[];

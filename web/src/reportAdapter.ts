@@ -265,9 +265,9 @@ export function adaptApolloReportToV2(
         }
       : {
           mode: "local-harness",
-          model: null,
-          attempted: false,
-          fallback_reason: "disabled",
+          model: agentDiag?.model ?? null,
+          attempted: report.mode === "agent",
+          fallback_reason: report.mode === "agent" ? "unavailable" : "disabled",
         };
 
   const defaultEv =

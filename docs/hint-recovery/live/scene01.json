@@ -1,0 +1,114 @@
+{
+  "scene": "scene01",
+  "window": {
+    "start_s": 0.0,
+    "end_s": 46.218073968,
+    "target_id": null
+  },
+  "record_sha256": "b2d974190f8d1645d33218a2f6f78d890837a5ef8bfb0f9aa1936b55b7ad59f1",
+  "model": "deepseek-chat",
+  "report": true,
+  "report_id": "d89c843cf2584b48a89685db8437c1f8",
+  "agent_status": "pending_verification",
+  "root": null,
+  "candidates": [
+    {
+      "module": "Prediction",
+      "evidence_ids": [
+        "E0003",
+        "E0004",
+        "E0034"
+      ],
+      "role": "PRIMARY_CANDIDATE",
+      "score": 92
+    },
+    {
+      "module": "Planning",
+      "evidence_ids": [
+        "E0010",
+        "E0011"
+      ],
+      "role": "SECONDARY_OR_PROPAGATED",
+      "score": 85
+    },
+    {
+      "module": "Control",
+      "evidence_ids": [
+        "E0002"
+      ],
+      "role": "SECONDARY_OR_PROPAGATED",
+      "score": 75
+    }
+  ],
+  "agent_candidate": {
+    "module": "Prediction",
+    "evidence_ids": [
+      "E0003",
+      "E0004",
+      "E0020",
+      "E0034",
+      "E0032"
+    ],
+    "status": "hypothesis"
+  },
+  "evidence_ids": [],
+  "reason": [
+    "因果环节缺少对应模块或已核实传递的证据。"
+  ],
+  "calls": [
+    [
+      "success",
+      4460,
+      252,
+      4712
+    ],
+    [
+      "success",
+      11626,
+      252,
+      11878
+    ],
+    [
+      "success",
+      13295,
+      1696,
+      14991
+    ],
+    [
+      "success",
+      15129,
+      1692,
+      16821
+    ]
+  ],
+  "tools": [
+    {
+      "name": "trace_consumption_chain",
+      "status": "completed"
+    },
+    {
+      "name": "get_speed_alignment_snapshot",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "inspect_module_window",
+      "status": "completed"
+    },
+    {
+      "name": "get_obstacle_forecast_detail",
+      "status": "completed"
+    },
+    {
+      "name": "run_diagnostic_skill",
+      "status": "completed"
+    },
+    {
+      "name": "run_diagnostic_skill",
+      "status": "completed"
+    }
+  ]
+}
