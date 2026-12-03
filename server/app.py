@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 import anyio
 import httpx
 from contextlib import ExitStack
-from . import cloud
+from . import cloud, cloud_import
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -74,6 +74,8 @@ model_configs = ModelConfigStore(STATE)
 UPLOADS = STATE / "imports"
 UPLOADS.mkdir(exist_ok=True)
 LIMIT = int(os.getenv("ADS_MAX_RECORD_BYTES", 8 * 1024**3))
+if cloud.DEMO:
+    LIMIT = min(LIMIT, cloud_import.FILE_LIMIT)
 logger = logging.getLogger(__name__)
 
 # Real-time backend execution step & agent tool-call trace store (keyed by trace_token)
@@ -350,6 +352,15 @@ def run_job(scene_id, token, progress, cancelled):
     if spec.get("op") == "import":
         source = UPLOADS / scene_id / spec["filename"]
         try:
+            if cloud.DEMO:
+                try:
+                    metrics = cloud_import.build(source, scene_id, store.cache, cancelled)
+                except Exception:
+                    if not store._file(scene_id).exists():
+                        source.unlink(missing_ok=True)
+                        source.parent.rmdir()
+                    raise
+                return {"imported": True, "scene_id": scene_id, "parser": metrics}
             result = store.build(
                 source,
                 scene_id,
@@ -582,6 +593,8 @@ jobs = ArchiveOnCompletion(run_job, max_completed=40)
 
 @asynccontextmanager
 async def lifespan(_app):
+    if cloud.DEMO:
+        cloud_import.prune_staging(UPLOADS, store.cache)
     yield
     await run_in_threadpool(jobs.shutdown)
     await run_in_threadpool(original.diagnosis_jobs.shutdown)
@@ -749,7 +762,7 @@ def settings():
 @app.get("/api/v1/model-config")
 def get_model_config():
     if cloud.DEMO:
-        return {"status": "configured" if MODEL_ENABLED else "unconfigured",
+        return {"uploads_enabled": cloud.uploads_enabled(), "status": "configured" if MODEL_ENABLED else "unconfigured",
                 "status_label": "模型已配置" if MODEL_ENABLED else "管理员尚未配置模型",
                 "model_enabled": bool(MODEL_ENABLED),
                 "active_profile": {"provider": "演示模型", "model": MODEL[2]} if MODEL_ENABLED else None}
@@ -980,6 +993,28 @@ def diagnose(scene_id: str, req: DiagnosisRequest):
 
 @app.post("/api/v1/imports", status_code=202)
 async def upload(request: Request, filename: str = Query(min_length=1, max_length=160)):
+    if not cloud.DEMO:
+        return await _stage_upload(request, filename)
+    cloud_import.admit(UPLOADS, store.cache)
+    try:
+        with anyio.fail_after(45):
+            result = await _stage_upload(request, filename)
+        with jobs._lock:
+            future = jobs._futures.get(result["jobId"])
+            if future is not None:
+                future.add_done_callback(lambda _: cloud_import.gate.release())
+            else:
+                cloud_import.gate.release()
+        return result
+    except TimeoutError:
+        cloud_import.gate.release()
+        raise HTTPException(408, "上传超时，请使用较小文件重试。") from None
+    except BaseException:
+        cloud_import.gate.release()
+        raise
+
+
+async def _stage_upload(request, filename):
     if Path(filename).name != filename or not re.fullmatch(
         r"[\w .()-]+\.record(?:\.\d+|\.old)?", filename, re.IGNORECASE
     ):

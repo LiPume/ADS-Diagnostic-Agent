@@ -20,6 +20,10 @@ from starlette.responses import JSONResponse
 DEMO = os.environ.get("ADS_CLOUD_DEMO") == "1"
 
 
+def uploads_enabled():
+    return DEMO and os.getenv("ADS_DEMO_UPLOADS") == "1"
+
+
 class DemoLimit(RuntimeError):
     pass
 
@@ -164,6 +168,7 @@ class PublicAPI:
                        and (not origin or origin == self.origin))
             permitted = ((method == "GET" and READ.fullmatch(path))
                          or (method == "POST" and SUBMIT.fullmatch(path))
+                         or (method == "POST" and path == "/api/v1/imports" and uploads_enabled())
                          or (method == "DELETE" and CANCEL.fullmatch(path))
                          or (scope["type"] == "websocket" and path == "/ws" and origin == self.origin))
             if not trusted or not permitted:

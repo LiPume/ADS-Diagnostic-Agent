@@ -85,6 +85,7 @@ export type SystemSettings = {
 };
 
 export type ModelConfigSnapshot = {
+  uploads_enabled?: boolean;
   status: "unconfigured" | "configured" | "connected" | "failed";
   status_label: string;
   model_enabled: boolean;

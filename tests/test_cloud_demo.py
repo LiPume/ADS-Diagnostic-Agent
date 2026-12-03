@@ -90,3 +90,27 @@ def test_one_paid_future_across_managers(tmp_path):
     assert busy.value.status_code == 429 and not b._futures
     a._futures["test"].set_result(None)
     assert submit(b, "other").job_id
+
+
+def test_upload_admission_quota_and_staging(tmp_path):
+    from server import cloud_import
+    raw = tmp_path / "imports"
+    cache = tmp_path / "cache"
+    raw.mkdir()
+    cache.mkdir()
+    for n in range(cloud_import.MAX_FILES):
+        (raw / f"import-{n}").mkdir()
+    with pytest.raises(HTTPException) as full:
+        cloud_import.admit(raw, cache)
+    assert full.value.status_code == 507
+    (raw / "import-0").rmdir()
+    cloud_import.admit(raw, cache)
+    try:
+        with pytest.raises(HTTPException) as busy:
+            cloud_import.admit(raw, cache)
+        assert busy.value.status_code == 429
+    finally:
+        cloud_import.gate.release()
+    (cache / ".cloud-parse-stale").mkdir()
+    cloud_import.prune_staging(raw, cache)
+    assert not (cache / ".cloud-parse-stale").exists() and (raw / "import-1").exists()

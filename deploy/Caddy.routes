@@ -5,7 +5,12 @@ route {
     header X-Frame-Options DENY
     header Cache-Control "private, no-store"
     encode zstd gzip
-    request_body {
+    @upload path /api/v1/imports
+    request_body @upload {
+        max_size 8MiB
+    }
+    @other not path /api/v1/imports
+    request_body @other {
         max_size 256KB
     }
     @maintenance file {

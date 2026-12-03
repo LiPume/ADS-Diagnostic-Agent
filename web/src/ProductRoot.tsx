@@ -1769,14 +1769,18 @@ export default function ProductRoot() {
         <button
           type="button"
           className="scene-import-btn scene-import-btn--primary"
-          disabled={importJob.active || cloudDemo}
-          onClick={() => fileInputRef.current?.click()}
+          disabled={importJob.active || (cloudDemo && !modelSnapshot?.uploads_enabled)}
+          onClick={() => {
+            if (!cloudDemo || window.confirm("共享演示环境，其他访客可查看导入结果。仅上传有权展示的非敏感 Record，单文件最多 8 MiB。")) {
+              fileInputRef.current?.click();
+            }
+          }}
           data-testid="import-my-log-btn"
         >
           <Upload size={15} aria-hidden="true" />
           {importJob.active
             ? `解析中 (${importJob.job?.percent ?? 0}%)`
-            : cloudDemo ? "共享演示环境暂未开放上传" : "导入我的日志"}
+            : cloudDemo && !modelSnapshot?.uploads_enabled ? "共享演示环境暂未开放上传" : "导入我的日志"}
         </button>
         <button
           type="button"

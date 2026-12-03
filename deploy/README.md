@@ -38,5 +38,5 @@ export DG_SSH="$PWD/.local/hk-ssh"
 sqlite3 /var/lib/driveguard/state/demo_usage.sqlite3 'select day,count(*),count(total_tokens),sum(input_tokens),sum(output_tokens) from calls group by day;'
 ```
 
-- 访客目前不能上传或修改日志、地图、模型及系统配置。资源压测和数据许可确认后再决定开放范围。
+- 服务器可设 ADS_DEMO_UPLOADS=1 开放小文件上传。界面提示共享可见及数据许可要求，单文件最多 8 MiB。最多保留 8 个上传目录，导入前按 256 MiB 存储预算预留输入和索引空间，磁盘可用低于 2 GiB 时拒绝。一次只接收或解析一个 Record。Linux 子进程有 256 MiB 地址空间、32 MiB 单索引、30 秒 CPU 和 45 秒墙钟限制。解析结束删除暂存目录，启动时清理遗留暂存。访客没有原始文件下载、地图写入和系统管理权限。
 - 生产浏览器烟测采用 DG_TEST_ORIGIN、DG_TEST_PASSWORD_FILE 两个环境变量，在已安装前端依赖的 Mac 执行 node deploy/browser-smoke.cjs。默认验证公开证书链。本机 127.0.0.1:18443 的夹具使用独立内部 CA。公网测试地址包含 /driveguard/。
