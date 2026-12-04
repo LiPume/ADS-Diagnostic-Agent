@@ -61,3 +61,7 @@ deploy/assets list
 ```
 
 增量安装与修复采用同一份完整目标清单，分别运行 deploy/assets install 或 repair，参数同 stage。精确移除案例需用减去目标 ID 的新清单并传 --remove ID。资产回退用 deploy/assets rollback，程序回退用 "$DG_SSH" '/srv/driveguard/activate rollback'。首次发布前应记录旧 Caddy.routes 备份并在跨版本回退时恢复。真实用户上传、报告与用量保存在独立状态目录。已识别的合成夹具用 deploy/retire-demo-fixtures.py 先只读核验；仅在替换库验收后停 DriveGuard 执行 --apply，保留脚本输出的可恢复备份，再启动服务。
+
+## 香港正式提交与版本复现
+
+首个统一部署提交为 e7318d7f54b1aea27f12ba2644acc412c6e28a16，来自 product-v1 的 PR #3。固定提交命令为 `./deploy/update e7318d7f54b1aea27f12ba2644acc412c6e28a16`。发布前应先验证 `deploy/assets verify`，记录当前程序提交、活动案例清单摘要以及上一可用版本。发布后核对程序健康、认证工作台与服务器共用的股票健康接口。更新程序与切换案例库分别管理；二者均变更且需回退时，恢复与前一程序兼容的案例清单并复验。[实际案例与离线验证记录](../docs/正式版本验收.md)

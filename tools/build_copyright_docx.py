@@ -9,7 +9,6 @@ from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "docs/assets"
 STABILITY = ROOT / "docs/stability"
-OUT_DOCS = ROOT / "docs/界面操作与验收说明.docx"
 OUT_DELIVERY = ROOT / "private-delivery/软件操作说明书.docx"
 
 SOFTWARE_NAME = "基于智能体的自动驾驶故障诊断与可视化分析平台"
@@ -52,26 +51,26 @@ class DocxBuilder:
         self.spacer(54)
         self.body_parts.append(
             '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="160"/></w:pPr>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:b/><w:color w:val="135D4E"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr>'
             '<w:t>计算机软件著作权登记鉴别材料</w:t></w:r></w:p>'
         )
         self.body_parts.append(
             '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="240"/>'
             '<w:pBdr><w:bottom w:val="single" w:sz="18" w:space="12" w:color="135D4E"/></w:pBdr></w:pPr>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:b/><w:color w:val="102420"/><w:sz w:val="44"/><w:szCs w:val="44"/></w:rPr>'
             f"<w:t>{escape(SOFTWARE_NAME)}</w:t></w:r></w:p>"
         )
         self.body_parts.append(
             '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="180" w:after="120"/></w:pPr>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:b/><w:color w:val="285C48"/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr>'
             "<w:t>软件操作说明书（V1.0 产品化版）</w:t></w:r></w:p>"
         )
         self.body_parts.append(
             '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="420"/></w:pPr>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:color w:val="456159"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>'
             f"<w:t>软件简称：{escape(SOFTWARE_SHORT)}</w:t></w:r></w:p>"
         )
@@ -79,10 +78,10 @@ class DocxBuilder:
             ["登记信息项", "内容说明"],
             [
                 ["软件全称", SOFTWARE_NAME],
-                ["版本号", "V1.0（产品化整改版）"],
-                ["软件定位", "面向自动驾驶测试与算法研发的本地化故障诊断与三维可视化分析工作台"],
+                ["版本号", "V1.0（支持本地开发与香港演示）"],
+                ["软件定位", "供自动驾驶研发人员在本机实验、导师在浏览器内操作的故障诊断与三维可视化工作台"],
                 ["核心算法与能力", "未知 Apollo Record 流式解析、高精地图 Three.js 动态三维重建、实时定量 STL 安全规约（8 项）、可执行 HINT 诊断技能（6 项）、可视化 OpenAI 兼容 API 配置中心及多轮工具调用智能体"],
-                ["运行环境", "macOS / Linux 本地运行环境，Python 3.12（FastAPI + SQLite + Shapely）、Node.js 22+（React + TypeScript + Three.js）、Chrome 浏览器"],
+                ["运行环境", "macOS / Linux 本地运行环境与香港 HTTPS 演示环境，Python 3.12（FastAPI + SQLite + Shapely）、Node.js 22+（React + TypeScript + Three.js）、Chrome 浏览器"],
                 ["安全与诚实性设计", "本机系统钥匙串 / 0600 文件保护 API 密钥；离线诊断与智能体诊断严格分离；无地图、缺外形或 API 失败时按证据覆盖范围提示缺失或失败"],
             ],
             col_widths=(3200, 6000),
@@ -94,7 +93,7 @@ class DocxBuilder:
             '<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/>'
             '<w:spacing w:before="280" w:after="140"/>'
             '<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="4" w:color="B9D2C7"/></w:pBdr></w:pPr>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:b/><w:color w:val="135D4E"/><w:sz w:val="30"/><w:szCs w:val="30"/></w:rPr>'
             f"<w:t>{escape(text)}</w:t></w:r></w:p>"
         )
@@ -103,7 +102,7 @@ class DocxBuilder:
         self.body_parts.append(
             '<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:keepNext/>'
             '<w:spacing w:before="200" w:after="100"/></w:pPr>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:b/><w:color w:val="1A4239"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>'
             f"<w:t>{escape(text)}</w:t></w:r></w:p>"
         )
@@ -113,12 +112,12 @@ class DocxBuilder:
         runs = []
         if bold_prefix:
             runs.append(
-                '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+                '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
                 '<w:b/><w:color w:val="102420"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>'
                 f'<w:t xml:space="preserve">{escape(bold_prefix)}</w:t></w:r>'
             )
         runs.append(
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:color w:val="1E352F"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>'
             f'<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
         )
@@ -132,10 +131,10 @@ class DocxBuilder:
         self.body_parts.append(
             '<w:p><w:pPr><w:jc w:val="both"/><w:ind w:left="360" w:hanging="240"/>'
             '<w:spacing w:before="30" w:after="70" w:line="300" w:lineRule="auto"/></w:pPr>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:b/><w:color w:val="135D4E"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>'
             f'<w:t xml:space="preserve">•  {escape(lead)}</w:t></w:r>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:color w:val="1E352F"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>'
             f'<w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p>'
         )
@@ -178,7 +177,7 @@ class DocxBuilder:
         )
         self.body_parts.append(
             '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="20" w:after="160"/></w:pPr>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:color w:val="456159"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr>'
             f"<w:t>{escape(caption)}</w:t></w:r></w:p>"
         )
@@ -200,7 +199,7 @@ class DocxBuilder:
                 '<w:left w:w="120" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar>'
                 "<w:vAlign w:val=\"center\"/></w:tcPr>"
                 '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="260" w:lineRule="auto"/></w:pPr>'
-                '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+                '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
                 f'{bold}<w:color w:val="{color}"/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr>'
                 f"<w:t>{escape(text)}</w:t></w:r></w:p></w:tc>"
             )
@@ -276,7 +275,7 @@ class DocxBuilder:
             '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             '<w:style w:type="paragraph" w:default="1" w:styleId="Normal">'
             '<w:name w:val="Normal"/>'
-            '<w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:sz w:val="21"/><w:szCs w:val="21"/><w:color w:val="1E352F"/></w:rPr>'
             "</w:style>"
             '<w:style w:type="paragraph" w:styleId="Heading1">'
@@ -296,7 +295,7 @@ class DocxBuilder:
             '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             '<w:p><w:pPr><w:jc w:val="right"/>'
             '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="B9D2C7"/></w:pBdr></w:pPr>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:color w:val="4F6B63"/><w:sz w:val="17"/><w:szCs w:val="17"/></w:rPr>'
             f"<w:t>{escape(SOFTWARE_NAME)} V1.0 — 软件操作说明书</w:t></w:r></w:p></w:hdr>"
         )
@@ -305,21 +304,21 @@ class DocxBuilder:
             '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             '<w:p><w:pPr><w:jc w:val="center"/>'
             '<w:pBdr><w:top w:val="single" w:sz="4" w:space="4" w:color="D5E3DB"/></w:pBdr></w:pPr>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:color w:val="4F6B63"/><w:sz w:val="17"/><w:szCs w:val="17"/></w:rPr><w:t xml:space="preserve">第 </w:t></w:r>'
             '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
             '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
             '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
             '<w:r><w:t>1</w:t></w:r>'
             '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:color w:val="4F6B63"/><w:sz w:val="17"/><w:szCs w:val="17"/></w:rPr><w:t xml:space="preserve"> 页 / 共 </w:t></w:r>'
             '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
             '<w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r>'
             '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
             '<w:r><w:t>1</w:t></w:r>'
             '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
-            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="微软雅黑" w:hAnsi="Calibri"/>'
+            '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="HarmonyOS Sans SC" w:hAnsi="Calibri"/>'
             '<w:color w:val="4F6B63"/><w:sz w:val="17"/><w:szCs w:val="17"/></w:rPr><w:t xml:space="preserve"> 页</w:t></w:r>'
             "</w:p></w:ftr>"
         )
@@ -384,6 +383,7 @@ def build_manual() -> DocxBuilder:
         col_widths=(2100, 2600, 4500),
     )
 
+    doc.page_break()
     doc.h2("1.3 运行软硬件环境")
     doc.table(
         ["环境维度", "推荐与实测验收配置"],
@@ -421,6 +421,11 @@ def build_manual() -> DocxBuilder:
         ],
         col_widths=(2400, 3200, 3600),
     )
+
+    doc.h2("2.3 香港演示与录屏")
+    doc.p("访问 https://8.217.211.34/driveguard/。首页介绍可直接滚动浏览；点击「进入工作台」后输入项目负责人单独提供的密码。浏览器登录有效期为 12 小时。录屏可在登录后开始，推荐分辨率为 1440×900 或 1920×1080。")
+    doc.p("香港工作台使用服务器预配置模型。每次允许 1 个付费任务，每任务最多 6 次模型调用、合计 8,192 输出 Token，每日最多 40 次。浏览场景、拖动时间轴、运行 HINT 离线诊断或刷新页面均不消耗模型调用额度。以下本机的自定义模型设置仅供本地开发使用。")
+    doc.p("在线上传单文件上限为 8 MiB，预装案例由管理员独立安装。请选择获准展示的资料；共享工作台内的报告和上传内容由同一批演示人员访问。录制含第三方素材的视频时保留工作台内的数据来源和许可说明。")
 
     # Chapter 3
     doc.h1("第 3 章　场景管理与未知自动驾驶日志导入")
@@ -616,14 +621,17 @@ def build_manual() -> DocxBuilder:
         "结合工程实测与闭环仿真复现确认。"
     )
 
+    doc.h2("8.3 安全规约、实际检查样本和报告回跳")
+    doc.p("选择同一场景、目标与时间窗运行离线诊断。在报告规约表逐项核对四态判定、实际检查样本数量及覆盖信息。覆盖不足的时段可结合原报文查询确定缺失来源。")
+    doc.p("如有候选根因，选择其证据行跳回对应目标与原时间，核对预测或规划轨迹、模块消费回执和原报文。将报告导出 JSON 时同时记录软件版本、场景 ID、目标与时间窗，供后续复核。")
     return doc
 
 
 def main() -> None:
     doc = build_manual()
-    for path in (OUT_DOCS, OUT_DELIVERY):
-        doc.write(path)
-        print(f"Wrote {path} ({path.stat().st_size / 1024:.1f} KiB, {len(doc.images)} figures)")
+    OUT_DELIVERY.parent.mkdir(parents=True, exist_ok=True)
+    doc.write(OUT_DELIVERY)
+    print(f"Wrote {OUT_DELIVERY} ({len(doc.images)} figures)")
 
 
 if __name__ == "__main__":
